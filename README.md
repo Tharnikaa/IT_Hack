@@ -8,7 +8,7 @@ Campus360 is a role-based platform for managing classroom availability, conflict
 
 - **`client/`** — React 18, TypeScript, Vite, Tailwind CSS, React Router, Recharts, Lucide Icons (runs on `http://localhost:5173`)
 - **`server/`** — Node.js, Express, TypeScript, Prisma ORM, PostgreSQL, `node-cron` (runs on `http://localhost:5000`)
-- **`docker-compose.yml`** — Local PostgreSQL 16 (`postgres:16-alpine`) container on port `5432`
+- **`docker-compose.yml`** — Local PostgreSQL 16 (`postgres:16-alpine`) on port `5432` and Dockerized Nginx `frontend` service (`client/Dockerfile`) on port `5173`
 - **`.env.example`** — Environment variable template
 
 ### Prerequisites
@@ -21,11 +21,11 @@ Campus360 is a role-based platform for managing classroom availability, conflict
 
 ### Option A: Local PostgreSQL via Docker (Recommended)
 
-1. Start PostgreSQL from the project root:
+1. Start PostgreSQL (or all Compose services) from the project root:
    ```bash
-   docker compose up -d
+   docker compose up -d postgres
    ```
-   This starts `campus360-postgres` on `localhost:5432` with database `campus360` (`postgres` / `postgres`).
+   This starts `campus360-postgres` on `localhost:5432` with database `campus360` (`postgres` / `postgres`). To start both PostgreSQL and the Dockerized frontend together, run `docker compose up -d`.
 
 2. Copy [`.env.example`](.env.example) to `server/.env` (the backend loads root `.env` first and then `server/.env`, so `server/.env` takes precedence):
    ```powershell
@@ -82,15 +82,17 @@ npm run prisma:seed
 
 ### Seeded Demo Accounts (Password: `Campus@123`)
 - **Admin:** `admin@campus360.edu`
-- **Faculty:** `faculty@campus360.edu`, `faculty2@campus360.edu`
+- **Dean:** `dean@mitindia.edu`
+- **HODs (9 departments):** `hod.ae@mitindia.edu`, `hod.am@mitindia.edu`, `hod.ee@mitindia.edu`, `hod.ie@mitindia.edu`, `hod.pt@mitindia.edu`, `hod.rpt@mitindia.edu`, `hod.it@mitindia.edu`, `hod.ct@mitindia.edu`, `hod.dash@mitindia.edu`
+- **Faculty:** `faculty@campus360.edu`, `faculty2@campus360.edu`, `meera.it@mitindia.edu`, `karthik.ct@mitindia.edu`
 - **Maintenance Staff:** `staff@campus360.edu`, `staff.av@campus360.edu`
-- **Student:** `student@campus360.edu`
+- **Student:** `student@campus360.edu`, `2023506001@mitindia.edu`
 
 ---
 
 ## 3. Running the Application
 
-Run the backend and frontend in separate terminals.
+Run the backend and frontend in separate terminals (or use `npm run dev:server` and `npm run dev:client` from the project root).
 
 ### Development Mode
 
@@ -101,7 +103,7 @@ npm run dev
 ```
 - Starts the API server with `tsx watch` at `http://localhost:5000`
 - Health check: `GET http://localhost:5000/api/health`
-- Runs a background `node-cron` job every minute to mark finished `CONFIRMED` bookings as `COMPLETED`
+- Runs a background `node-cron` scheduler every minute to mark finished `CONFIRMED` bookings as `COMPLETED`, expire unapproved `PENDING_APPROVAL` bookings, and send overdue SLA & critical unassigned issue alerts
 
 **Frontend (`client/`):**
 ```bash
@@ -111,6 +113,17 @@ npm run dev
 ```
 - Starts the Vite dev server at `http://localhost:5173`
 - Proxies `/api` and `/uploads` requests to `http://localhost:5000`
+
+### Frontend via Docker (`campus360-frontend`)
+
+If you want to run the built frontend in Docker instead of the local Vite dev server (with the backend running on port `5000`):
+
+```bash
+docker compose up -d --build frontend
+```
+- Builds `client/` (`client/Dockerfile`) and serves the production bundle with Nginx at `http://localhost:5173` (override port with `FRONTEND_PORT`)
+- Proxies `/api/` and `/uploads/` to `API_UPSTREAM` (defaults to `http://host.docker.internal:5000`)
+- To stop the frontend container: `docker compose stop frontend`
 
 ### Production Build
 
@@ -138,4 +151,4 @@ Type-checks and bundles the React app into `client/dist/`.
 cd server
 npm test
 ```
-Runs the Jest test suite (`jest --runInBand`) covering availability, booking rules, issue expertise routing, issue state machine, and notifications (`server/tests/*.test.ts`).
+Runs the Jest test suite (`jest --runInBand`) covering availability, booking rules, parallel booking, issue expertise routing, issue state machine, notifications, and integration (`server/tests/*.test.ts`).
