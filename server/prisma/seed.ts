@@ -75,6 +75,48 @@ async function main() {
     },
   });
 
+  const staffRajeshwari = await prisma.user.upsert({
+    where: { email: 'rajeshwari.m@mitindia.edu' },
+    update: { username: 'staff.rajeshwari' },
+    create: {
+      fullName: 'Rajeshwari Devi',
+      username: 'staff.rajeshwari',
+      email: 'rajeshwari.m@mitindia.edu',
+      passwordHash,
+      role: UserRole.MAINTENANCE_STAFF,
+      department: 'Electrical & AV Systems',
+      phone: '+91-9840033003',
+    },
+  });
+
+  const staffSenthil = await prisma.user.upsert({
+    where: { email: 'senthil.k@mitindia.edu' },
+    update: { username: 'staff.senthil' },
+    create: {
+      fullName: 'Senthil Kumar',
+      username: 'staff.senthil',
+      email: 'senthil.k@mitindia.edu',
+      passwordHash,
+      role: UserRole.MAINTENANCE_STAFF,
+      department: 'HVAC & Plumbing',
+      phone: '+91-9840033008',
+    },
+  });
+
+  const staffMurugan = await prisma.user.upsert({
+    where: { email: 'murugan.n@mitindia.edu' },
+    update: { username: 'staff.murugan' },
+    create: {
+      fullName: 'Murugan Nathan',
+      username: 'staff.murugan',
+      email: 'murugan.n@mitindia.edu',
+      passwordHash,
+      role: UserRole.MAINTENANCE_STAFF,
+      department: 'Carpentry & General',
+      phone: '+91-9840033012',
+    },
+  });
+
   const student = await prisma.user.upsert({
     where: { email: 'student@campus360.edu' },
     update: { regNumber: '2023500001', departmentCode: 'IT' },
@@ -210,6 +252,48 @@ async function main() {
     },
   });
 
+  await prisma.maintenanceStaff.upsert({
+    where: { userId: staffRajeshwari.id },
+    update: {},
+    create: {
+      userId: staffRajeshwari.id,
+      specializations: [
+        IssueCategory.ELECTRICAL,
+        IssueCategory.PROJECTOR_SMART_BOARD,
+        IssueCategory.INTERNET_NETWORK,
+      ],
+      isAvailable: true,
+      maxActiveTasks: 5,
+    },
+  });
+
+  await prisma.maintenanceStaff.upsert({
+    where: { userId: staffSenthil.id },
+    update: {},
+    create: {
+      userId: staffSenthil.id,
+      specializations: [IssueCategory.AIR_CONDITIONING, IssueCategory.PLUMBING],
+      isAvailable: true,
+      maxActiveTasks: 5,
+    },
+  });
+
+  await prisma.maintenanceStaff.upsert({
+    where: { userId: staffMurugan.id },
+    update: {},
+    create: {
+      userId: staffMurugan.id,
+      specializations: [
+        IssueCategory.FURNITURE_DEFECT,
+        IssueCategory.FURNITURE_SHORTAGE,
+        IssueCategory.CLEANING,
+        IssueCategory.OTHER,
+      ],
+      isAvailable: true,
+      maxActiveTasks: 5,
+    },
+  });
+
   // 2. Facilities lookup
   const facilityNames = [
     { name: 'Projector', icon: 'projector' },
@@ -240,6 +324,18 @@ async function main() {
         code: 'ALHC',
         blockName: 'Central Campus',
         description: 'Primary lecture hall complex with smart classrooms and auditoriums.',
+      },
+    });
+  }
+
+  let deptBuilding = await prisma.building.findFirst({ where: { code: 'DEPT', deletedAt: null } });
+  if (!deptBuilding) {
+    deptBuilding = await prisma.building.create({
+      data: {
+        name: 'MIT Department Classrooms',
+        code: 'DEPT',
+        blockName: 'Departmental Wings',
+        description: 'Dedicated departmental classrooms (3 classrooms per MIT department).',
       },
     });
   }
@@ -279,25 +375,108 @@ async function main() {
   };
 
   const alhcG = await ensureFloor(alhc.id, 0, 'Ground Floor');
-  const alhc1 = await ensureFloor(alhc.id, 1, '1st Floor');
+  const alhc1 = await ensureFloor(alhc.id, 1, 'First Floor');
+  const alhc2 = await ensureFloor(alhc.id, 2, 'Second Floor');
+  const alhc3 = await ensureFloor(alhc.id, 3, 'Third Floor');
+  const deptFloor = await ensureFloor(deptBuilding.id, 1, 'Department Wing');
   const ab5G = await ensureFloor(ab5.id, 0, 'Ground Floor');
   const ab51 = await ensureFloor(ab5.id, 1, '1st Floor');
 
-  // 4. Classrooms (12 rooms)
-  const roomDefs = [
-    { code: 'ALHC-001', num: '001', floorId: alhcG.id, cap: 120, type: RoomType.AUDITORIUM, x: 140, y: 40, w: 220, h: 180, facs: ['Projector', 'Smart Board', 'AC', 'WiFi', 'Audio System'] },
-    { code: 'ALHC-002', num: '002', floorId: alhcG.id, cap: 80, type: RoomType.LECTURE_HALL, x: 390, y: 40, w: 180, h: 180, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
-    { code: 'ALHC-003', num: '003', floorId: alhcG.id, cap: 60, type: RoomType.LECTURE_HALL, x: 600, y: 40, w: 160, h: 180, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
-    { code: 'ALHC-004', num: '004', floorId: alhcG.id, cap: 40, type: RoomType.SEMINAR_ROOM, x: 150, y: 350, w: 150, h: 150, facs: ['Smart Board', 'AC', 'WiFi'] },
-    { code: 'ALHC-101', num: '101', floorId: alhc1.id, cap: 90, type: RoomType.LECTURE_HALL, x: 140, y: 40, w: 200, h: 180, facs: ['Projector', 'AC', 'WiFi', 'Audio System'] },
-    { code: 'ALHC-102', num: '102', floorId: alhc1.id, cap: 60, type: RoomType.LECTURE_HALL, x: 370, y: 40, w: 180, h: 180, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
-    { code: 'ALHC-103', num: '103', floorId: alhc1.id, cap: 50, type: RoomType.SEMINAR_ROOM, x: 580, y: 40, w: 160, h: 180, facs: ['Smart Board', 'WiFi', 'Whiteboard'] },
+  // 4. Classrooms: 28 ALHC shared rooms + 27 MIT department rooms + 5 AB5 rooms
+  interface SeedRoomDef {
+    code: string;
+    num: string;
+    floorId: string;
+    cap: number;
+    type: RoomType;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    facs: string[];
+    isSharedComplex?: boolean;
+    departmentCode?: string;
+  }
+
+  const alhcFloorMap: Record<number, string> = {
+    0: alhcG.id,
+    1: alhc1.id,
+    2: alhc2.id,
+    3: alhc3.id,
+  };
+
+  const alhcSpecials: Record<string, Partial<SeedRoomDef>> = {
+    'ALHC-001': { cap: 120, type: RoomType.AUDITORIUM, facs: ['Projector', 'Smart Board', 'AC', 'WiFi', 'Audio System'] },
+    'ALHC-002': { cap: 80, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
+    'ALHC-003': { cap: 60, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
+    'ALHC-004': { cap: 40, type: RoomType.SEMINAR_ROOM, facs: ['Smart Board', 'AC', 'WiFi'] },
+    'ALHC-101': { cap: 90, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Audio System'] },
+    'ALHC-102': { cap: 60, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
+    'ALHC-103': { cap: 50, type: RoomType.SEMINAR_ROOM, facs: ['Smart Board', 'WiFi', 'Whiteboard'] },
+  };
+
+  const alhcLayoutCoords = [
+    { x: 80, y: 64, w: 240, h: 145 },
+    { x: 360, y: 64, w: 240, h: 145 },
+    { x: 640, y: 64, w: 240, h: 145 },
+    { x: 80, y: 235, w: 175, h: 130 },
+    { x: 705, y: 235, w: 175, h: 130 },
+    { x: 160, y: 392, w: 260, h: 145 },
+    { x: 540, y: 392, w: 260, h: 145 },
+  ];
+
+  const alhcRooms: SeedRoomDef[] = [0, 1, 2, 3].flatMap((floorNum) =>
+    [1, 2, 3, 4, 5, 6, 7].map((idx) => {
+      const num = `${floorNum}0${idx}`;
+      const code = `ALHC-${num}`;
+      const coords = alhcLayoutCoords[idx - 1];
+      const special = alhcSpecials[code] || {};
+      return {
+        code,
+        num,
+        floorId: alhcFloorMap[floorNum],
+        cap: special.cap ?? 80,
+        type: special.type ?? RoomType.LECTURE_HALL,
+        x: coords.x,
+        y: coords.y,
+        w: coords.w,
+        h: coords.h,
+        facs: special.facs ?? ['Smart Board', 'Whiteboard', 'AC', 'WiFi'],
+        isSharedComplex: true,
+      };
+    })
+  );
+
+  const deptRooms: SeedRoomDef[] = mitDepts.flatMap((dept) =>
+    [1, 2, 3].map((idx) => {
+      const num = `10${idx}`;
+      const code = `${dept.code}-${num}`;
+      return {
+        code,
+        num,
+        floorId: deptFloor.id,
+        cap: 60,
+        type: idx === 3 ? RoomType.SEMINAR_ROOM : RoomType.LECTURE_HALL,
+        x: 80 + (idx - 1) * 280,
+        y: 80,
+        w: 240,
+        h: 150,
+        facs: ['Smart Board', 'AC', 'WiFi'],
+        isSharedComplex: false,
+        departmentCode: dept.code,
+      };
+    })
+  );
+
+  const ab5Rooms: SeedRoomDef[] = [
     { code: 'AB5-001', num: '001', floorId: ab5G.id, cap: 60, type: RoomType.LAB, x: 140, y: 40, w: 200, h: 180, facs: ['Projector', 'Computers', 'AC', 'WiFi'] },
     { code: 'AB5-002', num: '002', floorId: ab5G.id, cap: 60, type: RoomType.LAB, x: 370, y: 40, w: 200, h: 180, facs: ['Computers', 'AC', 'WiFi', 'Whiteboard'] },
     { code: 'AB5-003', num: '003', floorId: ab5G.id, cap: 35, type: RoomType.SEMINAR_ROOM, x: 600, y: 40, w: 160, h: 180, facs: ['Projector', 'WiFi', 'Whiteboard'] },
     { code: 'AB5-101', num: '101', floorId: ab51.id, cap: 75, type: RoomType.LECTURE_HALL, x: 140, y: 40, w: 200, h: 180, facs: ['Projector', 'Smart Board', 'AC', 'WiFi'] },
     { code: 'AB5-102', num: '102', floorId: ab51.id, cap: 45, type: RoomType.LAB, x: 370, y: 40, w: 180, h: 180, facs: ['Computers', 'AC', 'WiFi'] },
   ];
+
+  const roomDefs: SeedRoomDef[] = [...alhcRooms, ...deptRooms, ...ab5Rooms];
 
   const classrooms: Record<string, { id: string; floorId: string }> = {};
   for (const r of roomDefs) {
@@ -308,6 +487,8 @@ async function main() {
           roomCode: r.code,
           roomNumber: r.num,
           floorId: r.floorId,
+          departmentCode: r.departmentCode ?? null,
+          isSharedComplex: r.isSharedComplex ?? false,
           seatingCapacity: r.cap,
           roomType: r.type,
           mapX: r.x,
@@ -326,6 +507,17 @@ async function main() {
           },
         });
       }
+    } else if (
+      room.isSharedComplex !== (r.isSharedComplex ?? false) ||
+      room.departmentCode !== (r.departmentCode ?? null)
+    ) {
+      room = await prisma.classroom.update({
+        where: { id: room.id },
+        data: {
+          isSharedComplex: r.isSharedComplex ?? false,
+          departmentCode: r.departmentCode ?? null,
+        },
+      });
     }
     classrooms[r.code] = { id: room.id, floorId: room.floorId };
   }

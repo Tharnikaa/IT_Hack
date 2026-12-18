@@ -71,7 +71,7 @@ export const FloorMapPage: React.FC = () => {
   const deptClassrooms = useMemo(
     () =>
       classrooms.filter(
-        (c) => c.buildingId === 'b-depts' && c.departmentCode === activeDeptCode
+        (c) => !c.isSharedComplex && c.departmentCode === activeDeptCode
       ),
     [classrooms, activeDeptCode]
   );

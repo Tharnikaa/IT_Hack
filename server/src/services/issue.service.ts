@@ -266,7 +266,81 @@ export async function createMaintenanceIssue(params: {
       },
     });
 
+    let assignedStaffId: string | null = null;
+    let assignedStaffName: string | null = null;
+    let finalStatus = issue.status;
+
     if (spam.spamStatus !== 'QUARANTINED') {
+      const candidates = await tx.maintenanceStaff.findMany({
+        where: {
+          isAvailable: true,
+          user: { isActive: true },
+        },
+        include: {
+          user: { select: { id: true, fullName: true } },
+          assignments: {
+            where: { assignmentStatus: { in: ['ASSIGNED', 'ACCEPTED', 'ON_HOLD'] } },
+            select: { id: true },
+          },
+        },
+      });
+
+      const matching = candidates
+        .filter((s) => {
+          if (s.assignments.length >= s.maxActiveTasks) return false;
+          if (s.specializations.length === 0) return true;
+          return (
+            s.specializations.includes(finalCategory!) ||
+            (aiPredictedCategory !== null && s.specializations.includes(aiPredictedCategory))
+          );
+        })
+        .sort((a, b) => a.assignments.length - b.assignments.length);
+
+      const bestStaff = matching[0];
+      if (bestStaff) {
+        const deadlineDate = new Date(Date.now() + ALGO.slaHours[priority] * 3600 * 1000);
+        await tx.staffAssignment.create({
+          data: {
+            issueId: issue.id,
+            staffId: bestStaff.id,
+            assignedBy: params.reportedBy,
+            deadline: deadlineDate,
+            assignmentStatus: 'ASSIGNED',
+          },
+        });
+
+        await tx.maintenanceIssue.update({
+          where: { id: issue.id },
+          data: { status: 'ASSIGNED' },
+        });
+
+        await tx.issueStatusHistory.create({
+          data: {
+            issueId: issue.id,
+            fromStatus: 'PENDING',
+            toStatus: 'ASSIGNED',
+            changedBy: params.reportedBy,
+            note: `Auto-routed to ${bestStaff.user.fullName} (${finalCategory!.replace(/_/g, ' ')})`,
+          },
+        });
+
+        await createNotification(
+          {
+            userId: bestStaff.user.id,
+            type: 'ISSUE_ASSIGNED',
+            title: `New Repair Assigned (${complaintId})`,
+            message: `${finalCategory!.replace(/_/g, ' ')} reported in ${issue.classroom?.roomCode ?? issue.building.name}.`,
+            referenceType: 'ISSUE',
+            referenceId: issue.id,
+          },
+          tx
+        );
+
+        assignedStaffId = bestStaff.id;
+        assignedStaffName = bestStaff.user.fullName;
+        finalStatus = 'ASSIGNED';
+      }
+
       await notifyAdmins(
         {
           type: 'ISSUE_CREATED',
@@ -279,7 +353,12 @@ export async function createMaintenanceIssue(params: {
       );
     }
 
-    return issue;
+    return {
+      ...issue,
+      status: finalStatus,
+      assignedStaffId,
+      assignedStaffName,
+    };
   });
 
   // Never expose internal spam fields to the reporter on creation
