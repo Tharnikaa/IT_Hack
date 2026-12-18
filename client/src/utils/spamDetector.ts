@@ -61,10 +61,63 @@ const COMMON_WORDS = new Set([
   'left', 'right', 'corner', 'middle', 'inside', 'outside', 'above', 'below', 'since',
   'yesterday', 'hours', 'completely', 'stopped', 'turned', 'off', 'cannot', 'unable', 'open',
   'close', 'stuck', 'jammed', 'heating', 'hot', 'cold', 'warm', 'fan', 'blade', 'remote',
+  'first', 'second', 'third', 'fourth', 'fifth', 'ground', 'basement', 'entrance', 'exit',
+  'gate', 'main', 'aeronautical', 'engineering', 'mechanical', 'civil', 'computer', 'science',
+  'electronics', 'department', 'dept', 'seminar', 'workshop', 'laboratory', 'stage', 'usb',
+  'extension', 'battery', 'batteries', 'drinking', 'purifier', 'filter', 'heater', 'geyser',
+  'exhaust', 'ventilator', 'pillar', 'beam', 'balcony', 'terrace', 'ramp', 'railing', 'stair',
+  'button', 'alarm', 'bell', 'siren', 'extinguisher', 'fire', 'detector', 'camera', 'cctv',
+  'modem', 'speed', 'connection', 'connecting', 'connect', 'doesnt', 'wont', 'isnt', 'arent',
+  'damage', 'fault', 'faulty', 'defect', 'defective', 'error', 'bad', 'poor', 'much', 'more',
+  'less', 'high', 'low', 'sound', 'making', 'coming', 'under', 'behind', 'beside', 'between',
+  'there', 'here', 'being', 'will', 'should', 'could', 'must', 'wants', 'getting', 'got',
+  'turn', 'turning', 'start', 'started', 'starting', 'stop', 'stopping', 'opened', 'opening',
+  'closed', 'closing', 'locked', 'locking', 'jam', 'tight', 'cool', 'aircon', 'conditioner',
+  'leaked', 'drip', 'dripping', 'dripped', 'flood', 'flooded', 'flooding', 'choked', 'flush',
+  'flushing', 'basin', 'seat', 'cover', 'lid', 'pipes', 'drainage', 'sewage', 'smelling',
+  'odor', 'odour', 'stink', 'stinking', 'dusty', 'unclean', 'mess', 'messy', 'bin', 'bins',
+  'full', 'empty', 'gone', 'stolen', 'torn', 'ripped', 'crack', 'chipped', 'bent', 'warped',
+  'wobbly', 'shaking', 'squeaking', 'creaking', 'stool', 'stools', 'cupboard', 'locker', 'shelf',
+  'shelves', 'chalk', 'bulbs', 'tube', 'tubelights', 'led', 'lamps', 'blades', 'regulator',
+  'fuse', 'fused', 'trip', 'tripped', 'shock', 'supply', 'outage', 'yes', 'three', 'four',
+  'five', 'six', 'seven', 'eight', 'nine', 'ten', 'row', 'column', 'center', 'centre', 'top',
+  'bottom', 'edge', 'next', 'opposite', 'dim', 'blurry', 'blank', 'dead', 'hanging', 'falling',
+  'shattered', 'peeling', 'rusted', 'burnt', 'melted', 'sparked', 'clog', 'overflowing',
+  'foul', 'stain', 'stained', 'damp', 'mold', 'pest', 'insects', 'doorbell', 'hinges', 'glass',
+  'mirror', 'tile', 'tiles', 'port', 'panel', 'meter', 'amplifier', 'rack', 'ups', 'generator',
+  'annex', 'lecture', 'class',
 ]);
 
 const stem = (t: string) => t.replace(/(ing|ed|es|s)$/, '');
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+export function isMeaninglessText(
+  text: string,
+  options?: { allowShortCode?: boolean }
+): boolean {
+  const normalized = normalizeText(text);
+  const tokens = tokenizeText(normalized);
+  if (tokens.length === 0) return true;
+  if (REPEAT_REGEX.test(normalized) || MASH_REGEX.test(normalized)) return true;
+
+  const latin = tokens.filter((t) => /^[a-z]+$/.test(t));
+  if (latin.length === 0 || latin.length / tokens.length < 0.7) {
+    return false;
+  }
+
+  if (
+    options?.allowShortCode &&
+    tokens.some((t) => /\d/.test(t)) &&
+    latin.every((t) => t.length <= 3)
+  ) {
+    return false;
+  }
+
+  const knownCount = latin.filter((t) => COMMON_WORDS.has(t) || COMMON_WORDS.has(stem(t))).length;
+  if (knownCount === 0) return true;
+  const unknownRatio = (latin.length - knownCount) / latin.length;
+  return latin.length >= 2 && unknownRatio >= 0.75;
+}
 
 export function normalizeText(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -129,6 +182,7 @@ const ROLE_LIMITS: Record<UserRole, { hour: number; day: number } | null> = {
 export function evaluateClientIssueSpam(params: {
   user: User;
   description: string;
+  locationDescription?: string;
   isSafetyHazard: boolean;
   images: string[];
   existingIssues: MaintenanceIssue[];
@@ -151,6 +205,37 @@ export function evaluateClientIssueSpam(params: {
   if (normalized.length < 10 || tokens.length < 2) {
     return {
       blockedError: 'Description must be at least 10 characters and 2 words.',
+      spamScore: 0,
+      spamStatus: 'CLEAN',
+      spamReasons: {},
+    };
+  }
+
+  if (isMeaninglessText(params.description)) {
+    return {
+      blockedError: 'Please enter meaningful words describing the problem.',
+      spamScore: 1,
+      spamStatus: 'CONFIRMED_SPAM',
+      spamReasons: { gibberish: 2 },
+    };
+  }
+
+  if (params.locationDescription && params.locationDescription.trim()) {
+    const parenMatch = params.locationDescription.match(/\(([^)]+)\)\s*$/);
+    const spotToCheck = parenMatch ? parenMatch[1] : params.locationDescription;
+    if (isMeaninglessText(spotToCheck, { allowShortCode: true })) {
+      return {
+        blockedError: 'Please enter meaningful words for the specific location spot.',
+        spamScore: 1,
+        spamStatus: 'CONFIRMED_SPAM',
+        spamReasons: { gibberish: 2 },
+      };
+    }
+  }
+
+  if (!params.images || params.images.length === 0) {
+    return {
+      blockedError: 'Please upload or capture at least one photo of the issue.',
       spamScore: 0,
       spamStatus: 'CLEAN',
       spamReasons: {},

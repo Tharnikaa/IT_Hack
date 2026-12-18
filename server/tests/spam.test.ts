@@ -10,6 +10,7 @@ import {
   computeLinks,
   computeProfanity,
   computeTooShort,
+  isMeaninglessText,
 } from '../src/services/spam/contentFeatures';
 import { computeDHash, hammingDistance } from '../src/services/spam/duplicateAndImage';
 import {
@@ -48,6 +49,16 @@ describe('Spam Detection Pipeline (spam.md)', () => {
     it('does not score Tamil script against the English dictionary', () => {
       const norm = normalizeText('வகுப்பறை மின்விசிறி வேலை செய்யவில்லை');
       expect(computeGibberish(tokenizeText(norm), norm)).toBe(0);
+      expect(isMeaninglessText('வகுப்பறை மின்விசிறி வேலை செய்யவில்லை')).toBe(false);
+    });
+
+    it('rejects meaningless gibberish words while allowing valid descriptions and room codes', () => {
+      expect(isMeaninglessText('loiyk.bv,jhbv')).toBe(true);
+      expect(isMeaninglessText('loiyk.bv,jhbv', { allowShortCode: true })).toBe(true);
+      expect(isMeaninglessText('asdfgh jklzxcv')).toBe(true);
+      expect(isMeaninglessText('Projector is not working in room 101')).toBe(false);
+      expect(isMeaninglessText('AE-101', { allowShortCode: true })).toBe(false);
+      expect(isMeaninglessText('Near podium HDMI port', { allowShortCode: true })).toBe(false);
     });
   });
 

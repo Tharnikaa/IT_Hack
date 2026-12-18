@@ -227,6 +227,9 @@ router.get('/issues', async (req, res, next) => {
 router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
   try {
     const files = req.files as Express.Multer.File[] | undefined;
+    if (!files || files.length === 0) {
+      throw new AppError(422, 'Please upload at least one photo of the issue.', 'IMAGE_REQUIRED');
+    }
     const saved = await validateAndSaveImages(files, 'issues');
 
     const body = req.body as Record<string, string | undefined>;

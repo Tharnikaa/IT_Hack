@@ -20,6 +20,7 @@ import { KpiCard } from '../../components/KpiCard';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
 import { IssueCategory, IssueLocationType } from '../../types';
 import { TODAY } from '../../data/mockData';
+import { isMeaninglessText } from '../../utils/spamDetector';
 
 export const StudentDashboardPage: React.FC = () => {
   const { user } = useAuth();
@@ -209,6 +210,7 @@ export const ReportIssuePage: React.FC = () => {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
     setImages((prev) => [...prev, dataUrl].slice(0, 5));
+    setSubmitError(null);
     stopCamera();
   };
 
@@ -248,6 +250,7 @@ export const ReportIssuePage: React.FC = () => {
       reader.onload = () => {
         if (typeof reader.result === 'string') {
           setImages((prev) => [...prev, reader.result as string].slice(0, 5));
+          setSubmitError(null);
         }
       };
       reader.readAsDataURL(file);
@@ -256,10 +259,24 @@ export const ReportIssuePage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
     if (!user || submitting) return;
     setSubmitError(null);
+
+    if (locationDescription.trim() && isMeaninglessText(locationDescription, { allowShortCode: true })) {
+      setSubmitError('Please enter meaningful words for the specific location spot.');
+      return;
+    }
+
+    if (isMeaninglessText(description)) {
+      setSubmitError('Please enter meaningful words describing the problem.');
+      return;
+    }
+
+    if (images.length === 0) {
+      setSubmitError('Please upload or capture at least one photo of the issue.');
+      return;
+    }
+
     setSubmitting(true);
 
     let detectedCategory: IssueCategory = classifyLocally(description);
@@ -487,7 +504,7 @@ export const ReportIssuePage: React.FC = () => {
         </div>
 
         <div>
-          <label className="block text-label-lg font-medium mb-1">Attach Photos (up to 5)</label>
+          <label className="block text-label-lg font-medium mb-1">Attach Photos * (1–5 required)</label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"

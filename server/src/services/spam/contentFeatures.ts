@@ -80,6 +80,35 @@ export function computeGibberish(
   return clamp((unknownRatio - 0.5) / 0.5, 0, 1);
 }
 
+export function isMeaninglessText(
+  rawText: string,
+  options?: { allowShortCode?: boolean; dict?: Set<string> }
+): boolean {
+  const dict = options?.dict ?? dynamicDictionary;
+  const normalized = normalizeText(rawText);
+  const tokens = tokenizeText(normalized);
+  if (tokens.length === 0) return true;
+  if (REPEAT_REGEX.test(normalized) || MASH_REGEX.test(normalized)) return true;
+
+  const latin = tokens.filter((t) => /^[a-z]+$/.test(t));
+  if (latin.length === 0 || latin.length / tokens.length < 0.7) {
+    return false;
+  }
+
+  if (
+    options?.allowShortCode &&
+    tokens.some((t) => /\d/.test(t)) &&
+    latin.every((t) => t.length <= 3)
+  ) {
+    return false;
+  }
+
+  const knownCount = latin.filter((t) => dict.has(t) || dict.has(stem(t))).length;
+  if (knownCount === 0) return true;
+  const unknownRatio = (latin.length - knownCount) / latin.length;
+  return latin.length >= 2 && unknownRatio >= 0.75;
+}
+
 export function computeProfanity(normalizedText: string): number {
   const leetNormalized = normalizeLeet(normalizedText);
   const matches = leetNormalized.match(PROFANITY_REGEX);

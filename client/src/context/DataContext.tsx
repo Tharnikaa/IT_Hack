@@ -384,6 +384,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const spam = evaluateClientIssueSpam({
       user: reporter,
       description: input.description,
+      locationDescription: input.locationDescription,
       isSafetyHazard: input.isSafetyHazard,
       images: input.images,
       existingIssues: issues,
@@ -421,7 +422,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           )
       )
       .sort((a, b) => a.activeTasks - b.activeTasks);
-    const routedStaff = matchingStaff[0];
+    const routedStaff = spam.spamStatus === 'QUARANTINED' ? undefined : matchingStaff[0];
 
     const newIssue: MaintenanceIssue = {
       id: `iss-${Date.now()}`,

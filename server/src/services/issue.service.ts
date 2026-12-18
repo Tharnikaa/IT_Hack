@@ -178,6 +178,7 @@ export async function createMaintenanceIssue(params: {
   const spam = await evaluateIssueSpam({
     userId: params.reportedBy,
     description: params.description,
+    locationDescription: params.locationDescription,
     isSafetyHazard: Boolean(params.isSafetyHazard),
     imageBuffers: params.imageBuffers,
   });

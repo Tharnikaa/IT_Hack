@@ -2,6 +2,7 @@ import { UserRole } from '@prisma/client';
 import { prisma } from '../../config/db';
 import { SPAM } from '../../config/spam';
 import { AppError, UnprocessableError } from '../../utils/errors';
+import { isMeaninglessText } from './contentFeatures';
 import { clamp } from './textNormalizer';
 
 export interface UserReportContext {
@@ -18,7 +19,9 @@ export interface UserReportContext {
 export async function assertUserCanReport(
   userId: string,
   normalizedText: string,
-  tokens: string[]
+  tokens: string[],
+  rawDescription?: string,
+  locationDescription?: string
 ): Promise<UserReportContext> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -45,6 +48,24 @@ export async function assertUserCanReport(
       `Description must be at least ${SPAM.minLength} characters and ${SPAM.minTokens} words.`,
       'REPORT_TOO_SHORT',
       { minLength: SPAM.minLength, minTokens: SPAM.minTokens }
+    );
+  }
+
+  if (isMeaninglessText(rawDescription ?? normalizedText)) {
+    throw new UnprocessableError(
+      'Please enter meaningful words describing the problem.',
+      'REPORT_MEANINGLESS'
+    );
+  }
+
+  if (
+    locationDescription &&
+    locationDescription.trim() &&
+    isMeaninglessText(locationDescription, { allowShortCode: true })
+  ) {
+    throw new UnprocessableError(
+      'Please enter meaningful words for the specific location spot.',
+      'REPORT_MEANINGLESS'
     );
   }
 

@@ -100,6 +100,7 @@ export interface SpamEvaluationResult {
 export async function evaluateIssueSpam(params: {
   userId: string;
   description: string;
+  locationDescription?: string;
   isSafetyHazard: boolean;
   imageBuffers?: Array<{ mimeType: string; buffer: Buffer }>;
 }): Promise<SpamEvaluationResult> {
@@ -110,7 +111,13 @@ export async function evaluateIssueSpam(params: {
   // Stage 1 always runs (unless SPAM.mode === 'OFF')
   let userCtx = { role: 'STUDENT' as UserRole, spamStrikes: 0 };
   if (SPAM.mode !== 'OFF') {
-    userCtx = await assertUserCanReport(params.userId, normalizedText, tokens);
+    userCtx = await assertUserCanReport(
+      params.userId,
+      normalizedText,
+      tokens,
+      params.description,
+      params.locationDescription
+    );
   }
 
   // Compute dHashes for REPORTED images regardless of mode so history builds up
