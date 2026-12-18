@@ -22,6 +22,7 @@ export async function getAnalyticsOverview() {
       }),
       prisma.maintenanceIssue.groupBy({
         by: ['category'],
+        where: { status: { notIn: ['RESOLVED', 'CLOSED', 'REJECTED'] } },
         _count: { _all: true },
       }),
       prisma.maintenanceIssue.groupBy({

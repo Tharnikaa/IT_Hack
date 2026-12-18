@@ -88,6 +88,74 @@ function timesOverlap(s1: string, e1: string, s2: string, e2: string): boolean {
   return s1 < e2 && e1 > s2;
 }
 
+const CATEGORY_SPECIALTY_KEYWORDS: Record<IssueCategory, string[]> = {
+  PROJECTOR_SMART_BOARD: ['electrical', 'av'],
+  ELECTRICAL: ['electrical', 'av'],
+  INTERNET_NETWORK: ['electrical', 'av', 'network'],
+  PLUMBING: ['plumbing', 'hvac'],
+  AIR_CONDITIONING: ['hvac', 'plumbing'],
+  FURNITURE_SHORTAGE: ['carpentry', 'general'],
+  FURNITURE_DEFECT: ['carpentry', 'general'],
+  CLEANING: ['carpentry', 'general', 'cleaning'],
+  OTHER: ['carpentry', 'general'],
+};
+
+export function doesIssueMatchStaffSpecialty(
+  issue: Pick<MaintenanceIssue, 'category' | 'aiPredictedCategory'>,
+  staffProfile?: Pick<MaintenanceStaff, 'specialty'>
+): boolean {
+  if (!staffProfile) return false;
+  const detectedCategory = issue.aiPredictedCategory || issue.category;
+  const keywords = CATEGORY_SPECIALTY_KEYWORDS[detectedCategory] || ['general'];
+  const specialty = staffProfile.specialty.toLowerCase();
+  return keywords.some((kw) => specialty.includes(kw));
+}
+
+export function isTaskForStaff(
+  issue: MaintenanceIssue,
+  staffProfile?: MaintenanceStaff
+): boolean {
+  if (!staffProfile) return false;
+  if (!doesIssueMatchStaffSpecialty(issue, staffProfile)) {
+    return false;
+  }
+  if (issue.assignedStaffId) {
+    return issue.assignedStaffId === staffProfile.id;
+  }
+  return true;
+}
+
+export function getVisibleNotifications(
+  notifications: NotificationItem[],
+  user: Pick<User, 'id' | 'role' | 'departmentCode'> | null
+): NotificationItem[] {
+  if (!user) return [];
+  return notifications.filter((n) => {
+    if (user.role === 'FACULTY' && !n.isClassroomAllocated) {
+      return false;
+    }
+    if (user.role === 'STUDENT') {
+      const isMyClassroomAllocated =
+        n.isClassroomAllocated === true && (!n.targetUserId || n.targetUserId === user.id);
+      const isMyReportedIssue =
+        n.isReportedIssue === true && n.reportedById === user.id;
+      if (!isMyClassroomAllocated && !isMyReportedIssue) {
+        return false;
+      }
+    }
+    if (user.role === 'MAINTENANCE_STAFF') {
+      return n.isNewRepair === true && (!n.targetUserId || n.targetUserId === user.id);
+    }
+    if (n.isNewRepair) {
+      return false;
+    }
+    if (user.role !== 'DEAN' && user.departmentCode && n.departmentCode) {
+      return n.departmentCode === user.departmentCode;
+    }
+    return true;
+  });
+}
+
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [buildings, setBuildings] = useState<Building[]>(INITIAL_BUILDINGS);
   const [floors, setFloors] = useState<Floor[]>(INITIAL_FLOORS);
@@ -241,6 +309,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: autoApprove ? 'Booking Confirmed' : 'Booking Request Submitted',
       message: `${room.roomCode} reserved for "${input.title}" on ${input.bookingDate} (${input.startTime}–${input.endTime}).`,
       type: 'BOOKING',
+      isClassroomAllocated: autoApprove,
+      targetUserId: input.userId,
       departmentCode: input.userDepartmentCode,
       link: input.userRole === 'DEAN' || input.userRole === 'HOD' ? '/admin/bookings' : '/faculty/bookings',
     });
@@ -258,6 +328,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         title: `Booking ${status.replace('_', ' ')}`,
         message: `"${target.title}" on ${target.bookingDate} is now ${status.toLowerCase().replace('_', ' ')}.`,
         type: 'BOOKING',
+        isClassroomAllocated: status === 'CONFIRMED',
+        targetUserId: target.userId,
         departmentCode: booker?.departmentCode,
       });
     }
@@ -338,6 +410,19 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const routedToHodId = deptInfo ? `u-hod-${deptInfo.code.toLowerCase()}` : undefined;
     const routedToHodName = deptInfo?.hodName;
 
+    const matchingStaff = staff
+      .filter(
+        (s) =>
+          s.isAvailable &&
+          s.activeTasks < s.maxCapacity &&
+          doesIssueMatchStaffSpecialty(
+            { category: input.category, aiPredictedCategory: input.category },
+            s
+          )
+      )
+      .sort((a, b) => a.activeTasks - b.activeTasks);
+    const routedStaff = matchingStaff[0];
+
     const newIssue: MaintenanceIssue = {
       id: `iss-${Date.now()}`,
       complaintId,
@@ -359,7 +444,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       priority,
       isSafetyHazard: input.isSafetyHazard,
       makesRoomUnusable: input.makesRoomUnusable,
-      status: 'PENDING',
+      status: routedStaff ? 'ASSIGNED' : 'PENDING',
+      assignedStaffId: routedStaff?.id,
+      assignedStaffName: routedStaff?.fullName,
       description: input.description,
       images: input.images,
       repairImages: [],
@@ -369,9 +456,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       history: [
         {
           id: `h-${Date.now()}`,
-          status: 'PENDING',
+          status: routedStaff ? 'ASSIGNED' : 'PENDING',
           changedBy: `${input.reportedByName} (${deptCode})`,
-          note: routedToHodName
+          note: routedStaff
+            ? `Auto-routed to ${routedStaff.fullName} (${routedStaff.specialty}).`
+            : routedToHodName
             ? `Routed to ${deptCode} HOD (${routedToHodName}).`
             : 'Complaint registered and auto-prioritized.',
           timestamp: now,
@@ -382,6 +471,20 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     setIssues((prev) => [newIssue, ...prev]);
+
+    if (routedStaff && spam.spamStatus !== 'QUARANTINED') {
+      setStaff((prev) =>
+        prev.map((s) => (s.id === routedStaff.id ? { ...s, activeTasks: s.activeTasks + 1 } : s))
+      );
+      pushNotification({
+        title: `New Repair Assigned (${complaintId})`,
+        message: `${input.category.replace(/_/g, ' ')} • ${input.locationDescription}`,
+        type: 'MAINTENANCE',
+        isNewRepair: true,
+        targetUserId: routedStaff.userId,
+        link: '/staff/tasks',
+      });
+    }
 
     if (input.makesRoomUnusable && input.classroomId && spam.spamStatus !== 'QUARANTINED') {
       setClassrooms((prev) =>
@@ -531,7 +634,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const assignStaffToIssue = (issueId: string, staffId: string, assignedBy: string) => {
     const member = staff.find((s) => s.id === staffId);
-    if (!member) return;
+    const targetIssue = issues.find((i) => i.id === issueId);
+    if (!member || !targetIssue || !doesIssueMatchStaffSpecialty(targetIssue, member)) return;
     const now = new Date().toISOString();
 
     setIssues((prev) =>
@@ -561,12 +665,22 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       prev.map((s) => (s.id === staffId ? { ...s, activeTasks: s.activeTasks + 1 } : s))
     );
 
-    const targetIssue = issues.find((i) => i.id === issueId);
     pushNotification({
       title: 'Maintenance Task Assigned',
-      message: `${member.fullName} assigned to issue ${targetIssue?.complaintId ?? ''}.`,
+      message: `${member.fullName} assigned to issue ${targetIssue.complaintId}.`,
       type: 'MAINTENANCE',
-      departmentCode: targetIssue?.reporterDepartmentCode,
+      isReportedIssue: true,
+      reportedById: targetIssue.reportedById,
+      departmentCode: targetIssue.reporterDepartmentCode,
+    });
+
+    pushNotification({
+      title: `New Repair Assigned (${targetIssue.complaintId})`,
+      message: `${targetIssue.category.replace(/_/g, ' ')} • ${targetIssue.locationDescription}`,
+      type: 'MAINTENANCE',
+      isNewRepair: true,
+      targetUserId: member.userId,
+      link: '/staff/tasks',
     });
   };
 
@@ -624,6 +738,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           )
         );
       }
+    }
+
+    if (target) {
+      pushNotification({
+        title: `Issue ${target.complaintId}: ${status.replace('_', ' ')}`,
+        message: `Your reported issue ${target.complaintId} is now ${status.toLowerCase().replace('_', ' ')}.`,
+        type: 'MAINTENANCE',
+        isReportedIssue: true,
+        reportedById: target.reportedById,
+        departmentCode: target.reporterDepartmentCode,
+        link: '/student/issues',
+      });
     }
   };
 

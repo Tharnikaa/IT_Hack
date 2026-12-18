@@ -55,6 +55,14 @@ const RoleHomeRedirect: React.FC = () => {
   return <Navigate to={ROLE_HOME[user.role]} replace />;
 };
 
+const FloorMapRoute: React.FC = () => {
+  const { user } = useAuth();
+  if (user?.role === 'MAINTENANCE_STAFF') {
+    return <Navigate to="/staff" replace />;
+  }
+  return <FloorMapPage />;
+};
+
 export const App: React.FC = () => {
   return (
     <ThemeProvider>
@@ -74,7 +82,7 @@ export const App: React.FC = () => {
                 }
               >
                 <Route path="/" element={<RoleHomeRedirect />} />
-                <Route path="/floor-map" element={<FloorMapPage />} />
+                <Route path="/floor-map" element={<FloorMapRoute />} />
 
                 {/* Admin */}
                 <Route path="/admin" element={<AdminDashboardPage />} />

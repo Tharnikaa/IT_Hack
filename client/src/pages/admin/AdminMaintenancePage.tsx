@@ -7,7 +7,7 @@ import {
   X,
   Clock,
 } from 'lucide-react';
-import { useData } from '../../context/DataContext';
+import { doesIssueMatchStaffSpecialty, useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { IssuePriority, IssueStatus, MaintenanceIssue } from '../../types';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
@@ -276,8 +276,11 @@ export const AdminMaintenancePage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      const matchingStaff = staff.filter((s) =>
+                        doesIssueMatchStaffSpecialty(iss, s)
+                      );
                       setSelectedIssue(iss);
-                      setAssignStaffId(iss.assignedStaffId || staff[0]?.id || '');
+                      setAssignStaffId(iss.assignedStaffId || matchingStaff[0]?.id || '');
                     }}
                     className="px-3 py-1.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal text-[12px] font-medium"
                   >
@@ -341,16 +344,23 @@ export const AdminMaintenancePage: React.FC = () => {
                     onChange={(e) => setAssignStaffId(e.target.value)}
                     className="flex-1 px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
                   >
-                    {staff.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.fullName} — {s.specialty} ({s.activeTasks}/{s.maxCapacity} active)
-                      </option>
-                    ))}
+                    {staff.filter((s) => doesIssueMatchStaffSpecialty(activeIssue, s)).length === 0 ? (
+                      <option value="">No matching expertise staff available</option>
+                    ) : (
+                      staff
+                        .filter((s) => doesIssueMatchStaffSpecialty(activeIssue, s))
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.fullName} — {s.specialty} ({s.activeTasks}/{s.maxCapacity} active)
+                          </option>
+                        ))
+                    )}
                   </select>
                   <button
                     type="button"
+                    disabled={!assignStaffId}
                     onClick={() => assignStaffToIssue(activeIssue.id, assignStaffId, user?.fullName || 'Admin')}
-                    className="px-4 py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white text-body-sm font-medium"
+                    className="px-4 py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy disabled:opacity-50 text-white text-body-sm font-medium"
                   >
                     Assign Staff
                   </button>

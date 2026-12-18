@@ -308,6 +308,7 @@ export async function listIssuesEDF(params: {
         WHERE sa.issue_id = i.id
           AND ms.user_id = ${params.userId}::uuid
           AND sa.assignment_status IN ('ASSIGNED', 'ACCEPTED', 'ON_HOLD', 'COMPLETED')
+          AND (cardinality(ms.specializations) = 0 OR i.category = ANY(ms.specializations))
       )`
     );
   } else if (params.role === 'ADMIN') {
@@ -452,6 +453,15 @@ export async function assignStaffToIssue(params: {
     }
     if (!staff.isAvailable && !params.overrideWorkload) {
       throw new UnprocessableError('Selected staff member is currently unavailable.', 'STAFF_UNAVAILABLE');
+    }
+    if (
+      staff.specializations.length > 0 &&
+      !staff.specializations.includes(issue.category)
+    ) {
+      throw new UnprocessableError(
+        'Selected staff member does not have the required expertise for this complaint category.',
+        'STAFF_SPECIALTY_MISMATCH'
+      );
     }
 
     const activeTasks = await tx.staffAssignment.count({

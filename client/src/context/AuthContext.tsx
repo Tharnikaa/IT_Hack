@@ -13,7 +13,7 @@ interface AuthContextValue {
     regNumber: string,
     departmentCode?: DepartmentCode
   ) => { ok: boolean; error?: string };
-  loginAsRole: (role: UserRole, departmentCode?: DepartmentCode) => void;
+  loginAsRole: (role: UserRole, departmentCode?: DepartmentCode, userId?: string) => void;
   register: (payload: {
     fullName: string;
     email: string;
@@ -106,8 +106,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true };
   };
 
-  const loginAsRole = (role: UserRole, departmentCode?: DepartmentCode) => {
+  const loginAsRole = (role: UserRole, departmentCode?: DepartmentCode, userId?: string) => {
     const found =
+      (userId && INITIAL_USERS.find((u) => u.id === userId)) ||
       (departmentCode &&
         INITIAL_USERS.find((u) => u.role === role && u.departmentCode === departmentCode)) ||
       INITIAL_USERS.find((u) => u.role === role);

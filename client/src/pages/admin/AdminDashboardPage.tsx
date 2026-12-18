@@ -51,7 +51,10 @@ export const AdminDashboardPage: React.FC = () => {
   const totalStudents = users.filter((u) => u.role === 'STUDENT').length;
 
   const availableNow = classrooms.filter((c) => getLiveRoomStatus(c, TODAY) === 'AVAILABLE').length;
-  const openIssues = scopedIssues.filter((i) => i.status !== 'CLOSED' && i.status !== 'RESOLVED').length;
+  const unresolvedIssues = scopedIssues.filter(
+    (i) => i.status !== 'RESOLVED' && i.status !== 'CLOSED' && i.status !== 'REJECTED'
+  );
+  const openIssues = unresolvedIssues.length;
   const criticalIssues = scopedIssues.filter((i) => i.priority === 'CRITICAL' && i.status !== 'CLOSED').length;
   const pendingBookings = bookings.filter((b) => b.status === 'PENDING_APPROVAL');
 
@@ -69,7 +72,7 @@ export const AdminDashboardPage: React.FC = () => {
   });
 
   const categoryCounts: Record<string, number> = {};
-  scopedIssues.forEach((i) => {
+  unresolvedIssues.forEach((i) => {
     const label = i.category.replace(/_/g, ' ');
     categoryCounts[label] = (categoryCounts[label] || 0) + 1;
   });
@@ -166,32 +169,38 @@ export const AdminDashboardPage: React.FC = () => {
 
         <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg">
           <h2 className="text-title-md font-semibold mb-4">Issues by Category</h2>
-          <div className="h-48">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={42} outerRadius={72}>
-                  {pieData.map((_, idx) => (
-                    <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="space-y-1.5 mt-2">
-            {pieData.map((entry, idx) => (
-              <div key={entry.name} className="flex items-center justify-between text-body-sm">
-                <span className="flex items-center gap-2 truncate">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
-                  />
-                  <span className="truncate">{entry.name}</span>
-                </span>
-                <span className="font-mono text-mono-sm font-semibold">{entry.value}</span>
+          {pieData.length === 0 ? (
+            <p className="text-body-sm text-secondary-text py-16 text-center">No unresolved issues.</p>
+          ) : (
+            <>
+              <div className="h-48">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={42} outerRadius={72}>
+                      {pieData.map((_, idx) => (
+                        <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                  </PieChart>
+                </ResponsiveContainer>
               </div>
-            ))}
-          </div>
+              <div className="space-y-1.5 mt-2">
+                {pieData.map((entry, idx) => (
+                  <div key={entry.name} className="flex items-center justify-between text-body-sm">
+                    <span className="flex items-center gap-2 truncate">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
+                      />
+                      <span className="truncate">{entry.name}</span>
+                    </span>
+                    <span className="font-mono text-mono-sm font-semibold">{entry.value}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 

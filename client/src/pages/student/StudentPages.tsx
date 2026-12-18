@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
+import { api } from '../../api/client';
 import { KpiCard } from '../../components/KpiCard';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
 import { IssueCategory, IssueLocationType } from '../../types';
@@ -124,19 +125,27 @@ export const ReportIssuePage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
+  const allowedClassrooms = classrooms.filter((c) => {
+    if (c.isSharedComplex || c.buildingId === 'b-alhc') return true;
+    return Boolean(user?.departmentCode && c.departmentCode === user.departmentCode);
+  });
+
   const preselectedRoom = params.get('room') || '';
-  const [locationType, setLocationType] = useState<IssueLocationType>(
-    preselectedRoom ? 'CLASSROOM' : 'CLASSROOM'
+  const validPreselectedRoom = allowedClassrooms.some((c) => c.id === preselectedRoom)
+    ? preselectedRoom
+    : '';
+  const [locationType, setLocationType] = useState<IssueLocationType>('CLASSROOM');
+  const [classroomId, setClassroomId] = useState(
+    validPreselectedRoom || allowedClassrooms[0]?.id || ''
   );
-  const [classroomId, setClassroomId] = useState(preselectedRoom || classrooms[0]?.id || '');
   const [buildingId, setBuildingId] = useState(buildings[0]?.id || '');
   const [locationDescription, setLocationDescription] = useState('');
-  const [category, setCategory] = useState<IssueCategory>('PROJECTOR_SMART_BOARD');
   const [description, setDescription] = useState('');
   const [isSafetyHazard, setIsSafetyHazard] = useState(false);
   const [makesRoomUnusable, setMakesRoomUnusable] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [createdComplaintId, setCreatedComplaintId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -150,6 +159,14 @@ export const ReportIssuePage: React.FC = () => {
     }
     setCameraOpen(false);
   };
+
+  useEffect(() => {
+    if (classroomId && !allowedClassrooms.some((c) => c.id === classroomId)) {
+      setClassroomId(allowedClassrooms[0]?.id || '');
+    } else if (!classroomId && allowedClassrooms.length > 0) {
+      setClassroomId(allowedClassrooms[0].id);
+    }
+  }, [user?.departmentCode, classrooms.length]);
 
   useEffect(() => {
     return () => {
@@ -195,21 +212,33 @@ export const ReportIssuePage: React.FC = () => {
     stopCamera();
   };
 
-  const runAiDetect = (text: string) => {
+  const classifyLocally = (text: string): IssueCategory => {
     const lower = text.toLowerCase();
-    if (lower.includes('projector') || lower.includes('screen') || lower.includes('smart')) {
-      setCategory('PROJECTOR_SMART_BOARD');
-    } else if (lower.includes('spark') || lower.includes('power') || lower.includes('light') || lower.includes('switch')) {
-      setCategory('ELECTRICAL');
-    } else if (lower.includes('water') || lower.includes('leak') || lower.includes('pipe')) {
-      setCategory('PLUMBING');
-    } else if (lower.includes('ac') || lower.includes('cooling') || lower.includes('air')) {
-      setCategory('AIR_CONDITIONING');
-    } else if (lower.includes('chair') || lower.includes('desk') || lower.includes('bench')) {
-      setCategory('FURNITURE_DEFECT');
-    } else if (lower.includes('wifi') || lower.includes('network') || lower.includes('internet')) {
-      setCategory('INTERNET_NETWORK');
+    if (/\b(projector|smart\s*board|hdmi|screen|display|vga)\b/.test(lower)) {
+      return 'PROJECTOR_SMART_BOARD';
     }
+    if (/\b(spark|power|light|switch|electric|socket|wire|fan|breaker|outlet)\b/.test(lower)) {
+      return 'ELECTRICAL';
+    }
+    if (/\b(water|leak|pipe|tap|flush|sink|drain|plumb|washroom)\b/.test(lower)) {
+      return 'PLUMBING';
+    }
+    if (/\b(ac|cooling|air\s*condition|hvac|thermostat|vent)\b/.test(lower)) {
+      return 'AIR_CONDITIONING';
+    }
+    if (/\b(shortage|missing|not enough|need more|extra chair|extra desk)\b/.test(lower)) {
+      return 'FURNITURE_SHORTAGE';
+    }
+    if (/\b(chair|desk|bench|table|podium|hinge|broken|crack)\b/.test(lower)) {
+      return 'FURNITURE_DEFECT';
+    }
+    if (/\b(clean|dirty|trash|garbage|spill|dust|stain|odor|smell|mop)\b/.test(lower)) {
+      return 'CLEANING';
+    }
+    if (/\b(wifi|network|internet|lan|router|ethernet)\b/.test(lower)) {
+      return 'INTERNET_NETWORK';
+    }
+    return 'OTHER';
   };
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -225,11 +254,42 @@ export const ReportIssuePage: React.FC = () => {
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || submitting) return;
     setSubmitError(null);
-    const room = classrooms.find((c) => c.id === classroomId);
+    setSubmitting(true);
+
+    let detectedCategory: IssueCategory = classifyLocally(description);
+
+    try {
+      const formData = new FormData();
+      formData.append('description', description || 'Maintenance issue reported with photo');
+      formData.append('locationType', locationType);
+      formData.append('isSafetyHazard', String(isSafetyHazard));
+      for (let i = 0; i < images.length; i++) {
+        const res = await fetch(images[i]);
+        const blob = await res.blob();
+        formData.append('images', blob, `issue-photo-${i + 1}.jpg`);
+      }
+      const aiRes = await api.classifyIssue(formData);
+      if (
+        typeof aiRes?.predictedCategory === 'string' &&
+        (aiRes.predictedCategory !== 'OTHER' || detectedCategory === 'OTHER')
+      ) {
+        detectedCategory = aiRes.predictedCategory as IssueCategory;
+      }
+    } catch {
+      // Fallback to local classification when backend/AI endpoint is unavailable
+    }
+
+    const room = allowedClassrooms.find((c) => c.id === classroomId);
+    if (locationType === 'CLASSROOM' && !room) {
+      setSubmitting(false);
+      return;
+    }
     const derivedBuildingId = locationType === 'CLASSROOM' && room ? room.buildingId : buildingId;
     const derivedFloorId = locationType === 'CLASSROOM' && room ? room.floorId : floors.find((f) => f.buildingId === buildingId)?.id;
     const finalLocationDesc =
@@ -247,17 +307,20 @@ export const ReportIssuePage: React.FC = () => {
       classroomId: locationType === 'CLASSROOM' ? classroomId : undefined,
       locationType,
       locationDescription: finalLocationDesc,
-      category,
+      category: detectedCategory,
       isSafetyHazard,
       makesRoomUnusable,
       description,
       images,
     });
+    setSubmitting(false);
     if (!res.ok || !res.issue) {
       setSubmitError(res.error || 'Could not submit report.');
       return;
     }
-    setCreatedComplaintId(`${res.issue.complaintId}|${res.issue.routedToHodName || ''}|${res.issue.reporterDepartmentCode || ''}`);
+    setCreatedComplaintId(
+      `${res.issue.complaintId}|${res.issue.routedToHodName || ''}|${res.issue.reporterDepartmentCode || ''}|${detectedCategory}|${res.issue.assignedStaffName || ''}`
+    );
   };
 
   if (createdComplaintId) {
@@ -272,9 +335,16 @@ export const ReportIssuePage: React.FC = () => {
           <span className="font-mono font-semibold text-primary-navy dark:text-dark-primary">
             {createdComplaintId.split('|')[0]}
           </span>
-          . Routed to{' '}
+          . Auto-classified as{' '}
+          <strong>{(createdComplaintId.split('|')[3] || 'OTHER').replace(/_/g, ' ')}</strong>, routed to{' '}
           <strong>{createdComplaintId.split('|')[1] || 'Department HOD'}</strong> (
-          {createdComplaintId.split('|')[2] || 'Dept'} HOD) and visible to the Dean.
+          {createdComplaintId.split('|')[2] || 'Dept'} HOD)
+          {createdComplaintId.split('|')[4] ? (
+            <>
+              {' '}and assigned to <strong>{createdComplaintId.split('|')[4]}</strong>
+            </>
+          ) : null}
+          {' '}and visible to the Dean.
         </p>
         <div className="flex justify-center gap-3 pt-2">
           <button
@@ -332,15 +402,17 @@ export const ReportIssuePage: React.FC = () => {
 
           {locationType === 'CLASSROOM' ? (
             <div>
-              <label className="block text-label-lg font-medium mb-1">Classroom</label>
+              <label className="block text-label-lg font-medium mb-1">
+                Classroom ({user?.departmentCode ? `${user.departmentCode} Dept or ALHC` : 'ALHC'})
+              </label>
               <select
                 value={classroomId}
                 onChange={(e) => setClassroomId(e.target.value)}
                 className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
               >
-                {classrooms.map((c) => (
+                {allowedClassrooms.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.roomCode} — {c.name}
+                    {c.roomCode} — {c.name} ({c.isSharedComplex || c.buildingId === 'b-alhc' ? 'ALHC Shared' : `${c.departmentCode} Dept`})
                   </option>
                 ))}
               </select>
@@ -377,42 +449,20 @@ export const ReportIssuePage: React.FC = () => {
         </div>
 
         <div>
-          <label className="block text-label-lg font-medium mb-1">Problem Description</label>
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-label-lg font-medium">Problem Description</label>
+            <span className="inline-flex items-center gap-1 text-[11px] text-accent-teal font-medium">
+              <Sparkles className="w-3 h-3" /> Auto-Classified from Description &amp; Photos
+            </span>
+          </div>
           <textarea
             rows={3}
             required
             value={description}
-            onChange={(e) => {
-              setDescription(e.target.value);
-              runAiDetect(e.target.value);
-            }}
-            placeholder="Describe what is broken or unsafe (AI auto-detects category as you type)..."
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Describe what is broken or unsafe (automatically classified & routed to the right staff)..."
             className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
           />
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between mb-1">
-            <label className="block text-label-lg font-medium">Category</label>
-            <span className="inline-flex items-center gap-1 text-[11px] text-accent-teal font-medium">
-              <Sparkles className="w-3 h-3" /> AI Auto-Classified
-            </span>
-          </div>
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value as IssueCategory)}
-            className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
-          >
-            <option value="PROJECTOR_SMART_BOARD">Projector / Smart Board</option>
-            <option value="ELECTRICAL">Electrical</option>
-            <option value="AIR_CONDITIONING">Air Conditioning</option>
-            <option value="PLUMBING">Plumbing</option>
-            <option value="FURNITURE_DEFECT">Furniture Defect</option>
-            <option value="FURNITURE_SHORTAGE">Furniture Shortage</option>
-            <option value="INTERNET_NETWORK">Internet / WiFi</option>
-            <option value="CLEANING">Cleaning</option>
-            <option value="OTHER">Other</option>
-          </select>
         </div>
 
         <div className="flex flex-col sm:flex-row gap-4 pt-1">
@@ -495,9 +545,10 @@ export const ReportIssuePage: React.FC = () => {
 
         <button
           type="submit"
-          className="w-full py-2.5 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white font-medium text-body-md"
+          disabled={submitting}
+          className="w-full py-2.5 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white font-medium text-body-md disabled:opacity-60"
         >
-          Submit Maintenance Report
+          {submitting ? 'Classifying & Submitting...' : 'Submit Maintenance Report'}
         </button>
       </form>
 
