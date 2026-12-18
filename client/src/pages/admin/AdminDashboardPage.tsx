@@ -28,7 +28,7 @@ import {
   PriorityBadge,
   IssueStatusBadge,
 } from '../../components/StatusBadge';
-import { TODAY } from '../../data/mockData';
+import { getTodayDateStr } from '../../utils/date';
 
 const PIE_COLORS = ['#142D4E', '#2A9D8F', '#E9B949', '#E05252', '#8B95A5'];
 
@@ -44,13 +44,14 @@ export const AdminDashboardPage: React.FC = () => {
     updateBookingStatus,
   } = useData();
 
+  const today = getTodayDateStr();
   const isHod = user?.role === 'HOD';
   const scopedIssues = isHod
     ? issues.filter((i) => i.reporterDepartmentCode === user?.departmentCode)
     : issues;
   const totalStudents = users.filter((u) => u.role === 'STUDENT').length;
 
-  const availableNow = classrooms.filter((c) => getLiveRoomStatus(c, TODAY) === 'AVAILABLE').length;
+  const availableNow = classrooms.filter((c) => getLiveRoomStatus(c, today) === 'AVAILABLE').length;
   const unresolvedIssues = scopedIssues.filter(
     (i) => i.status !== 'RESOLVED' && i.status !== 'CLOSED' && i.status !== 'REJECTED'
   );
@@ -61,7 +62,7 @@ export const AdminDashboardPage: React.FC = () => {
   const buildingChartData = buildings.map((b) => {
     const rooms = classrooms.filter((c) => c.buildingId === b.id);
     const inUse = rooms.filter((r) => {
-      const s = getLiveRoomStatus(r, TODAY);
+      const s = getLiveRoomStatus(r, today);
       return s === 'OCCUPIED' || s === 'RESERVED';
     }).length;
     return {
@@ -120,10 +121,10 @@ export const AdminDashboardPage: React.FC = () => {
         />
         <KpiCard
           title={isHod ? 'Pending Approvals' : "Today's Bookings"}
-          value={isHod ? pendingBookings.length : bookings.filter((b) => b.bookingDate === TODAY).length}
+          value={isHod ? pendingBookings.length : bookings.filter((b) => b.bookingDate === today).length}
           subtitle={
             isHod
-              ? `${bookings.filter((b) => b.bookingDate === TODAY).length} bookings today`
+              ? `${bookings.filter((b) => b.bookingDate === today).length} bookings today`
               : `${pendingBookings.length} awaiting HOD approval`
           }
           icon={<CalendarCheck className="w-5 h-5" />}
@@ -240,16 +241,18 @@ export const AdminDashboardPage: React.FC = () => {
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => updateBookingStatus(b.id, 'CONFIRMED')}
+                          onClick={() => void updateBookingStatus(b.id, 'CONFIRMED')}
                           title="Approve"
+                          aria-label={`Approve booking ${b.title}`}
                           className="p-1.5 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white transition-colors"
                         >
                           <Check className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => updateBookingStatus(b.id, 'REJECTED', 'Declined by HOD')}
+                          onClick={() => void updateBookingStatus(b.id, 'REJECTED', 'Declined by HOD')}
                           title="Reject"
+                          aria-label={`Reject booking ${b.title}`}
                           className="p-1.5 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white transition-colors"
                         >
                           <X className="w-4 h-4" />

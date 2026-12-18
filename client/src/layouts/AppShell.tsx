@@ -153,8 +153,9 @@ export const AppShell: React.FC = () => {
   const unreadCount = visibleNotifications.filter((n) => !n.isRead).length;
   const navGroups = ROLE_NAV[user.role];
 
-  const handleRoleQuickSwitch = (role: UserRole) => {
-    loginAsRole(role);
+  const handleRoleQuickSwitch = async (role: UserRole) => {
+    const res = await loginAsRole(role);
+    if (!res.ok) return;
     const home: Record<UserRole, string> = {
       DEAN: '/admin',
       HOD: '/admin',
@@ -227,7 +228,7 @@ export const AppShell: React.FC = () => {
           )}
 
           {/* Role Nav Groups */}
-          <nav className="flex flex-col gap-gutter-lg">
+          <nav aria-label="Main navigation" className="flex flex-col gap-gutter-lg">
             {navGroups.map((group) => (
               <div key={group.group} className="flex flex-col gap-1">
                 {!collapsed && (
@@ -313,6 +314,7 @@ export const AppShell: React.FC = () => {
                   navigate('/login');
                 }}
                 title="Sign out"
+                aria-label="Sign out"
                 className="p-1.5 rounded-DEFAULT text-light-on-surface-variant hover:text-occupied hover:bg-occupied-tint transition-colors"
               >
                 <LogOut className="w-4 h-4" />
@@ -330,13 +332,22 @@ export const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
               className="lg:hidden p-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-light-on-surface dark:text-dark-on-surface"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="hidden sm:flex items-center gap-2 text-body-sm text-secondary-text dark:text-dark-on-surface-variant">
               <span className="inline-block w-2 h-2 rounded-full bg-available" />
-              <span>Live Campus Operations • Dec 18, 2026</span>
+              <span>
+                Live Campus Operations •{' '}
+                {new Date().toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  year: 'numeric',
+                })}
+              </span>
             </div>
           </div>
 
@@ -382,6 +393,7 @@ export const AppShell: React.FC = () => {
                 type="button"
                 onClick={() => setNotifOpen((o) => !o)}
                 aria-label="Notifications"
+                aria-expanded={notifOpen}
                 className="relative p-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-accent-teal transition-colors"
               >
                 <Bell className="w-4 h-4" />

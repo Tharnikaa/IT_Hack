@@ -19,15 +19,16 @@ import { api } from '../../api/client';
 import { KpiCard } from '../../components/KpiCard';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
 import { IssueCategory, IssueLocationType } from '../../types';
-import { TODAY } from '../../data/mockData';
+import { getTodayDateStr } from '../../utils/date';
 
 export const StudentDashboardPage: React.FC = () => {
   const { user } = useAuth();
   const { issues, bookings } = useData();
+  const today = getTodayDateStr();
 
   const myIssues = issues.filter((i) => i.reportedById === user?.id);
   const todaySessions = bookings.filter(
-    (b) => b.bookingDate === TODAY && b.status === 'CONFIRMED'
+    (b) => b.bookingDate === today && b.status === 'CONFIRMED'
   ).length;
 
   return (
@@ -145,6 +146,7 @@ export const ReportIssuePage: React.FC = () => {
   const [makesRoomUnusable, setMakesRoomUnusable] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdComplaintId, setCreatedComplaintId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -257,8 +259,12 @@ export const ReportIssuePage: React.FC = () => {
     e.preventDefault();
     if (!user || submitting) return;
     setSubmitting(true);
+    setSubmitError(null);
 
     let detectedCategory: IssueCategory = classifyLocally(description);
+    let aiPredictedCategory: IssueCategory | undefined;
+    let aiConfidence: number | undefined;
+    let aiSummary: string | undefined;
 
     try {
       const formData = new FormData();
@@ -271,19 +277,22 @@ export const ReportIssuePage: React.FC = () => {
         formData.append('images', blob, `issue-photo-${i + 1}.jpg`);
       }
       const aiRes = await api.classifyIssue(formData);
-      if (
-        typeof aiRes?.predictedCategory === 'string' &&
-        (aiRes.predictedCategory !== 'OTHER' || detectedCategory === 'OTHER')
-      ) {
-        detectedCategory = aiRes.predictedCategory as IssueCategory;
+      if (typeof aiRes?.predictedCategory === 'string') {
+        aiPredictedCategory = aiRes.predictedCategory as IssueCategory;
+        if (aiRes.predictedCategory !== 'OTHER' || detectedCategory === 'OTHER') {
+          detectedCategory = aiRes.predictedCategory as IssueCategory;
+        }
       }
+      if (typeof aiRes?.confidence === 'number') aiConfidence = aiRes.confidence;
+      if (typeof aiRes?.summary === 'string') aiSummary = aiRes.summary;
     } catch {
-      // Fallback to local classification when backend/AI endpoint is unavailable
+      // Proceed to server issue creation with local fallback category
     }
 
     const room = allowedClassrooms.find((c) => c.id === classroomId);
     if (locationType === 'CLASSROOM' && !room) {
       setSubmitting(false);
+      setSubmitError('Please select a valid classroom.');
       return;
     }
     const derivedBuildingId = locationType === 'CLASSROOM' && room ? room.buildingId : buildingId;
@@ -293,7 +302,7 @@ export const ReportIssuePage: React.FC = () => {
         ? `${room.roomCode} — ${room.name}${locationDescription ? ` (${locationDescription})` : ''}`
         : locationDescription || 'General Campus Area';
 
-    const issue = createIssue({
+    const res = await createIssue({
       reportedById: user.id,
       reportedByName: user.fullName,
       reporterRole: user.role,
@@ -304,14 +313,22 @@ export const ReportIssuePage: React.FC = () => {
       locationType,
       locationDescription: finalLocationDesc,
       category: detectedCategory,
+      aiPredictedCategory,
+      aiConfidence,
+      aiSummary,
       isSafetyHazard,
       makesRoomUnusable,
       description,
       images,
     });
     setSubmitting(false);
+    if (!res.ok || !res.issue) {
+      setSubmitError(res.error || 'Could not submit issue to server.');
+      return;
+    }
+    const issue = res.issue;
     setCreatedComplaintId(
-      `${issue.complaintId}|${issue.routedToHodName || ''}|${issue.reporterDepartmentCode || ''}|${detectedCategory}|${issue.assignedStaffName || ''}`
+      `${issue.complaintId}|${issue.routedToHodName || ''}|${issue.reporterDepartmentCode || user.departmentCode || ''}|${issue.category}|${issue.assignedStaffName || ''}`
     );
   };
 
@@ -529,6 +546,15 @@ export const ReportIssuePage: React.FC = () => {
           )}
         </div>
 
+        {submitError && (
+          <div
+            role="alert"
+            className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm"
+          >
+            {submitError}
+          </div>
+        )}
+
         <button
           type="submit"
           disabled={submitting}
@@ -539,7 +565,12 @@ export const ReportIssuePage: React.FC = () => {
       </form>
 
       {cameraOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-deep-navy/60 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Capture issue photo"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-deep-navy/60 p-4"
+        >
           <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-title-md font-semibold flex items-center gap-2">
@@ -629,6 +660,7 @@ export const MyReportedIssuesPage: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Track Complaint ID (CMP-...)"
+            aria-label="Track Complaint ID"
             className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm"
           />
         </div>
@@ -656,6 +688,7 @@ export const MyReportedIssuesPage: React.FC = () => {
                 </div>
                 <button
                   type="button"
+                  aria-expanded={isOpen}
                   onClick={() => setExpandedId(isOpen ? null : iss.id)}
                   className="px-3 py-1.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-body-sm hover:border-accent-teal self-start sm:self-center"
                 >

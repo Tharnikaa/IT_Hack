@@ -103,6 +103,26 @@ export interface Booking {
   createdAt: string;
 }
 
+export interface BookingAlternativeSlot {
+  startTime: string;
+  endTime: string;
+}
+
+export interface BookingAlternativeRoom {
+  id: string;
+  roomCode: string;
+  roomNumber: string;
+  buildingName?: string;
+  floorName?: string;
+  seatingCapacity: number;
+  fitScore?: number;
+}
+
+export interface BookingAlternatives {
+  sameRoom: BookingAlternativeSlot[];
+  otherRooms: BookingAlternativeRoom[];
+}
+
 export type IssueLocationType =
   | 'CLASSROOM'
   | 'CORRIDOR'
@@ -179,7 +199,9 @@ export interface MaintenanceStaff {
   userId: string;
   fullName: string;
   email: string;
+  phone?: string;
   specialty: string;
+  specializations?: IssueCategory[];
   activeTasks: number;
   maxCapacity: number;
   completedThisMonth: number;

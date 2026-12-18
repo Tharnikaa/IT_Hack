@@ -63,6 +63,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ regNumber }),
     }),
+  demoLogin: (payload: { email?: string; role?: string; departmentCode?: string }) =>
+    request<{ token: string; user: Record<string, unknown> }>('/api/auth/demo-login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   register: (payload: { fullName: string; email: string; password: string; department?: string; phone?: string }) =>
     request<{ token: string; user: Record<string, unknown> }>('/api/auth/register', {
       method: 'POST',

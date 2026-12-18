@@ -224,6 +224,7 @@ export const AdminMaintenancePage: React.FC = () => {
                   <select
                     value={assignStaffId}
                     onChange={(e) => setAssignStaffId(e.target.value)}
+                    aria-label="Select maintenance staff to assign"
                     className="flex-1 px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
                   >
                     {staff.filter((s) => doesIssueMatchStaffSpecialty(activeIssue, s)).length === 0 ? (
@@ -241,7 +242,7 @@ export const AdminMaintenancePage: React.FC = () => {
                   <button
                     type="button"
                     disabled={!assignStaffId}
-                    onClick={() => assignStaffToIssue(activeIssue.id, assignStaffId, user?.fullName || 'Admin')}
+                    onClick={() => void assignStaffToIssue(activeIssue.id, assignStaffId, user?.fullName || 'Admin')}
                     className="px-4 py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy disabled:opacity-50 text-white text-body-sm font-medium"
                   >
                     Assign Staff
@@ -252,7 +253,7 @@ export const AdminMaintenancePage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() =>
-                      updateIssueStatus(
+                      void updateIssueStatus(
                         activeIssue.id,
                         'CLOSED',
                         user?.fullName || 'Admin',

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CalendarPlus,
@@ -8,20 +8,26 @@ import {
   AlertCircle,
   CheckCircle2,
   Ban,
+  Clock,
+  Sparkles,
 } from 'lucide-react';
+import { api, getAuthToken } from '../../api/client';
 import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { KpiCard } from '../../components/KpiCard';
 import { BookingStatusBadge, RoomStatusBadge } from '../../components/StatusBadge';
-import { FACILITY_CATALOG, TODAY } from '../../data/mockData';
+import { FACILITY_CATALOG } from '../../data/mockData';
+import { BookingAlternatives } from '../../types';
+import { getTodayDateStr } from '../../utils/date';
 
 export const FacultyDashboardPage: React.FC = () => {
   const { user } = useAuth();
   const { classrooms, bookings, getLiveRoomStatus } = useData();
+  const today = getTodayDateStr();
 
   const myBookings = bookings.filter((b) => b.userId === user?.id);
-  const confirmedToday = myBookings.filter((b) => b.bookingDate === TODAY && b.status === 'CONFIRMED');
-  const availableNow = classrooms.filter((c) => getLiveRoomStatus(c, TODAY) === 'AVAILABLE').length;
+  const confirmedToday = myBookings.filter((b) => b.bookingDate === today && b.status === 'CONFIRMED');
+  const availableNow = classrooms.filter((c) => getLiveRoomStatus(c, today) === 'AVAILABLE').length;
 
   return (
     <div className="space-y-6">
@@ -120,7 +126,7 @@ export const ExploreClassroomsPage: React.FC = () => {
 
   const [minCapacity, setMinCapacity] = useState(0);
   const [selectedFac, setSelectedFac] = useState<string[]>([]);
-  const [date, setDate] = useState(TODAY);
+  const [date, setDate] = useState(getTodayDateStr());
   const [startTime, setStartTime] = useState('10:30');
   const [endTime, setEndTime] = useState('11:30');
 
@@ -313,21 +319,75 @@ export const BookClassroomPage: React.FC = () => {
     '';
 
   const [classroomId, setClassroomId] = useState(resolvedParamRoom);
-  const [bookingDate, setBookingDate] = useState(params.get('date') || TODAY);
+  const [bookingDate, setBookingDate] = useState(params.get('date') || getTodayDateStr());
   const [startTime, setStartTime] = useState(params.get('start') || '12:00');
   const [endTime, setEndTime] = useState(params.get('end') || '13:00');
   const [title, setTitle] = useState('');
   const [purpose, setPurpose] = useState('');
   const [expectedAttendees, setExpectedAttendees] = useState(30);
+  const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [alternatives, setAlternatives] = useState<BookingAlternatives | null>(null);
+  const [serverConflictMsg, setServerConflictMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!classroomId && bookableClassrooms.length > 0) {
+      setClassroomId(resolvedParamRoom || bookableClassrooms[0].id);
+    }
+  }, [bookableClassrooms.length, resolvedParamRoom]);
 
   const selectedRoom = classrooms.find((c) => c.id === classroomId);
   const liveConflict = checkBookingConflict(classroomId, bookingDate, startTime, endTime);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!classroomId || !bookingDate || !startTime || !endTime || startTime >= endTime || !getAuthToken()) {
+      setServerConflictMsg(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      api
+        .checkAvailability({ classroomId, bookingDate, startTime, endTime })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.available === false) {
+            const clash = res.conflictingBooking as
+              | { title?: string; startTime?: string; endTime?: string }
+              | null
+              | undefined;
+            if (res.reason === 'UNDER_MAINTENANCE') {
+              setServerConflictMsg('This classroom is currently under maintenance.');
+            } else if (clash) {
+              setServerConflictMsg(
+                `Conflict: booked ${clash.startTime}–${clash.endTime} for "${clash.title}".`
+              );
+            } else {
+              setServerConflictMsg('Selected time slot is unavailable.');
+            }
+            const alts = res.alternatives as BookingAlternatives | undefined;
+            setAlternatives(alts ?? null);
+          } else {
+            setServerConflictMsg(null);
+            setAlternatives(null);
+          }
+        })
+        .catch(() => {
+          // Ignore transient availability check errors; submit still validates on server
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [classroomId, bookingDate, startTime, endTime]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
-    const res = createBooking({
+    if (!user || submitting) return;
+    setSubmitting(true);
+    setFeedback(null);
+    const res = await createBooking({
       classroomId,
       userId: user.id,
       userName: user.fullName,
@@ -340,10 +400,15 @@ export const BookClassroomPage: React.FC = () => {
       startTime,
       endTime,
     });
+    setSubmitting(false);
     if (!res.ok) {
       setFeedback({ ok: false, msg: res.error || 'Could not create booking.' });
+      if (res.alternatives) {
+        setAlternatives(res.alternatives);
+      }
       return;
     }
+    setAlternatives(null);
     setFeedback({ ok: true, msg: 'Booking confirmed! Redirecting to My Bookings...' });
     setTimeout(() => navigate('/faculty/bookings'), 900);
   };
@@ -412,13 +477,78 @@ export const BookClassroomPage: React.FC = () => {
           </div>
         </div>
 
-        {liveConflict && (
-          <div className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 flex items-start gap-2 text-body-sm">
+        {(liveConflict || serverConflictMsg) && (
+          <div
+            role="alert"
+            className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 flex items-start gap-2 text-body-sm"
+          >
             <AlertCircle className="w-4 h-4 text-occupied shrink-0 mt-0.5" />
             <div>
-              <strong>Schedule Conflict:</strong> {selectedRoom?.roomCode} is already booked from{' '}
-              {liveConflict.startTime} to {liveConflict.endTime} for &ldquo;{liveConflict.title}&rdquo;.
+              <strong>Schedule Conflict:</strong>{' '}
+              {liveConflict
+                ? `${selectedRoom?.roomCode} is already booked from ${liveConflict.startTime} to ${liveConflict.endTime} for "${liveConflict.title}".`
+                : serverConflictMsg}
             </div>
+          </div>
+        )}
+
+        {alternatives && (alternatives.sameRoom.length > 0 || alternatives.otherRooms.length > 0) && (
+          <div
+            aria-live="polite"
+            className="p-3.5 rounded-DEFAULT bg-light-teal/40 dark:bg-accent-teal/10 border border-accent-teal/40 space-y-2.5 text-body-sm"
+          >
+            <div className="font-semibold flex items-center gap-1.5 text-primary-navy dark:text-dark-primary">
+              <Sparkles className="w-4 h-4 text-accent-teal" />
+              Suggested Alternatives
+            </div>
+            {alternatives.sameRoom.length > 0 && (
+              <div>
+                <div className="text-label-sm text-secondary-text mb-1">
+                  Other free times in {selectedRoom?.roomCode}:
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {alternatives.sameRoom.map((slot) => (
+                    <button
+                      key={`${slot.startTime}-${slot.endTime}`}
+                      type="button"
+                      onClick={() => {
+                        setStartTime(slot.startTime);
+                        setEndTime(slot.endTime);
+                        setFeedback(null);
+                      }}
+                      className="px-2.5 py-1 rounded-DEFAULT border border-accent-teal/50 bg-light-surface dark:bg-dark-surface text-[12px] font-mono hover:bg-accent-teal hover:text-white transition-colors inline-flex items-center gap-1"
+                    >
+                      <Clock className="w-3 h-3" />
+                      {slot.startTime}–{slot.endTime}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {alternatives.otherRooms.length > 0 && (
+              <div>
+                <div className="text-label-sm text-secondary-text mb-1">
+                  Available rooms with matching facilities &amp; capacity:
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {alternatives.otherRooms.map((alt) => (
+                    <button
+                      key={alt.id}
+                      type="button"
+                      onClick={() => {
+                        setClassroomId(alt.id);
+                        setFeedback(null);
+                      }}
+                      className="px-2.5 py-1 rounded-DEFAULT border border-accent-teal/50 bg-light-surface dark:bg-dark-surface text-[12px] hover:bg-accent-teal hover:text-white transition-colors inline-flex items-center gap-1"
+                    >
+                      <DoorOpen className="w-3 h-3" />
+                      <span className="font-mono font-semibold">{alt.roomCode}</span>
+                      <span className="text-secondary-text">({alt.seatingCapacity} seats)</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -467,6 +597,7 @@ export const BookClassroomPage: React.FC = () => {
 
         {feedback && (
           <div
+            role="alert"
             className={`p-3 rounded-DEFAULT border text-body-sm flex items-center gap-2 ${
               feedback.ok
                 ? 'bg-available-tint text-on-available-tint border-available/30'
@@ -480,10 +611,10 @@ export const BookClassroomPage: React.FC = () => {
 
         <button
           type="submit"
-          disabled={Boolean(liveConflict) || selectedRoom?.status === 'UNDER_MAINTENANCE'}
+          disabled={submitting || Boolean(liveConflict) || selectedRoom?.status === 'UNDER_MAINTENANCE'}
           className="w-full py-2.5 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy disabled:opacity-40 text-white font-medium text-body-md"
         >
-          Confirm Reservation
+          {submitting ? 'Confirming Reservation...' : 'Confirm Reservation'}
         </button>
       </form>
     </div>
@@ -493,10 +624,19 @@ export const BookClassroomPage: React.FC = () => {
 export const MyBookingsPage: React.FC = () => {
   const { user } = useAuth();
   const { bookings, classrooms, updateBookingStatus } = useData();
+  const [actionError, setActionError] = useState<string | null>(null);
   const mine = bookings.filter((b) => b.userId === user?.id);
 
   return (
     <div className="space-y-6">
+      {actionError && (
+        <div
+          role="alert"
+          className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm"
+        >
+          {actionError}
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-headline-lg font-semibold">My Bookings</h1>
@@ -535,7 +675,11 @@ export const MyBookingsPage: React.FC = () => {
               {(b.status === 'CONFIRMED' || b.status === 'PENDING_APPROVAL') && (
                 <button
                   type="button"
-                  onClick={() => updateBookingStatus(b.id, 'CANCELLED', 'Cancelled by user')}
+                  onClick={async () => {
+                    setActionError(null);
+                    const res = await updateBookingStatus(b.id, 'CANCELLED', 'Cancelled by user');
+                    if (!res.ok) setActionError(res.error || 'Failed to cancel booking.');
+                  }}
                   className="px-3 py-1.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-body-sm text-occupied hover:bg-occupied-tint inline-flex items-center gap-1.5 self-start sm:self-center"
                 >
                   <Ban className="w-3.5 h-3.5" />

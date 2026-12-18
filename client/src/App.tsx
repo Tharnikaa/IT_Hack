@@ -40,9 +40,15 @@ const ROLE_HOME: Record<UserRole, string> = {
   STUDENT: '/student',
 };
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const ProtectedRoute: React.FC<{
+  children: React.ReactNode;
+  allowedRoles?: UserRole[];
+}> = ({ children, allowedRoles }) => {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
+    return <Navigate to={ROLE_HOME[user.role]} replace />;
+  }
   return <>{children}</>;
 };
 
@@ -89,30 +95,156 @@ export const App: React.FC = () => {
                 <Route path="/floor-map" element={<FloorMapRoute />} />
 
                 {/* Admin */}
-                <Route path="/admin" element={<AdminDashboardPage />} />
-                <Route path="/admin/classrooms" element={<ClassroomsPage />} />
-                <Route path="/admin/buildings" element={<BuildingsPage />} />
-                <Route path="/admin/bookings" element={<AdminBookingsPage />} />
-                <Route path="/admin/maintenance" element={<AdminMaintenancePage />} />
-                <Route path="/admin/staff" element={<AdminStaffPage />} />
-                <Route path="/admin/users" element={<AdminUsersPage />} />
-                <Route path="/admin/analytics" element={<AdminAnalyticsPage />} />
+                <Route
+                  path="/admin"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <AdminDashboardPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/classrooms"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <ClassroomsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/buildings"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <BuildingsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/bookings"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <AdminBookingsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/maintenance"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <AdminMaintenancePage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/staff"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <AdminStaffPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/users"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <AdminUsersPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin/analytics"
+                  element={
+                    <ProtectedRoute allowedRoles={['DEAN', 'HOD']}>
+                      <AdminAnalyticsPage />
+                    </ProtectedRoute>
+                  }
+                />
 
                 {/* Faculty */}
-                <Route path="/faculty" element={<FacultyDashboardPage />} />
-                <Route path="/faculty/explore" element={<ExploreClassroomsPage />} />
-                <Route path="/faculty/book" element={<BookClassroomPage />} />
-                <Route path="/faculty/bookings" element={<MyBookingsPage />} />
+                <Route
+                  path="/faculty"
+                  element={
+                    <ProtectedRoute allowedRoles={['FACULTY', 'HOD', 'DEAN']}>
+                      <FacultyDashboardPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/faculty/explore"
+                  element={
+                    <ProtectedRoute allowedRoles={['FACULTY', 'HOD', 'DEAN']}>
+                      <ExploreClassroomsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/faculty/book"
+                  element={
+                    <ProtectedRoute allowedRoles={['FACULTY', 'HOD', 'DEAN']}>
+                      <BookClassroomPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/faculty/bookings"
+                  element={
+                    <ProtectedRoute allowedRoles={['FACULTY', 'HOD', 'DEAN']}>
+                      <MyBookingsPage />
+                    </ProtectedRoute>
+                  }
+                />
 
                 {/* Student */}
-                <Route path="/student" element={<StudentDashboardPage />} />
-                <Route path="/student/report" element={<ReportIssuePage />} />
-                <Route path="/student/issues" element={<MyReportedIssuesPage />} />
+                <Route
+                  path="/student"
+                  element={
+                    <ProtectedRoute allowedRoles={['STUDENT']}>
+                      <StudentDashboardPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/student/report"
+                  element={
+                    <ProtectedRoute allowedRoles={['STUDENT', 'FACULTY', 'HOD', 'DEAN']}>
+                      <ReportIssuePage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/student/issues"
+                  element={
+                    <ProtectedRoute allowedRoles={['STUDENT', 'FACULTY', 'HOD', 'DEAN']}>
+                      <MyReportedIssuesPage />
+                    </ProtectedRoute>
+                  }
+                />
 
                 {/* Maintenance Staff */}
-                <Route path="/staff" element={<StaffDashboardPage />} />
-                <Route path="/staff/tasks" element={<StaffTasksPage />} />
-                <Route path="/staff/completed" element={<StaffTasksPage completedOnly />} />
+                <Route
+                  path="/staff"
+                  element={
+                    <ProtectedRoute allowedRoles={['MAINTENANCE_STAFF']}>
+                      <StaffDashboardPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/staff/tasks"
+                  element={
+                    <ProtectedRoute allowedRoles={['MAINTENANCE_STAFF']}>
+                      <StaffTasksPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/staff/completed"
+                  element={
+                    <ProtectedRoute allowedRoles={['MAINTENANCE_STAFF']}>
+                      <StaffTasksPage completedOnly />
+                    </ProtectedRoute>
+                  }
+                />
 
                 {/* Shared */}
                 <Route path="/notifications" element={<NotificationsPage />} />

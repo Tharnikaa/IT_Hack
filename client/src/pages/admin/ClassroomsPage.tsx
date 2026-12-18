@@ -12,7 +12,8 @@ import {
 import { useData } from '../../context/DataContext';
 import { Classroom, RoomType } from '../../types';
 import { RoomStatusBadge } from '../../components/StatusBadge';
-import { FACILITY_CATALOG, TODAY } from '../../data/mockData';
+import { FACILITY_CATALOG } from '../../data/mockData';
+import { getTodayDateStr } from '../../utils/date';
 
 export const ClassroomsPage: React.FC = () => {
   const {
@@ -174,13 +175,14 @@ export const ClassroomsPage: React.FC = () => {
             {filtered.map((c) => {
               const b = buildings.find((x) => x.id === c.buildingId);
               const f = floors.find((x) => x.id === c.floorId);
-              const live = getLiveRoomStatus(c, TODAY);
+              const today = getTodayDateStr();
+              const live = getLiveRoomStatus(c, today);
               const activeBooking =
                 c.status !== 'UNDER_MAINTENANCE'
                   ? bookings.find(
                       (bk) =>
                         bk.classroomId === c.id &&
-                        bk.bookingDate === TODAY &&
+                        bk.bookingDate === today &&
                         bk.status === 'CONFIRMED' &&
                         bk.startTime < '11:30' &&
                         bk.endTime > '10:30'
@@ -225,6 +227,7 @@ export const ClassroomsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => openEdit(c)}
+                        aria-label={`Edit classroom ${c.roomCode}`}
                         className="p-1.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal"
                         title="Edit classroom"
                       >
@@ -232,7 +235,7 @@ export const ClassroomsPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => toggleClassroomMaintenance(c.id)}
+                        onClick={() => void toggleClassroomMaintenance(c.id)}
                         className={`px-2.5 py-1 rounded-DEFAULT text-[12px] font-medium border ${
                           c.status === 'UNDER_MAINTENANCE'
                             ? 'border-available/40 bg-available-tint text-on-available-tint'

@@ -112,7 +112,8 @@ async function computeAlternatives(
   bookingDate: string,
   startTime: string,
   endTime: string,
-  expectedAttendees?: number
+  expectedAttendees?: number,
+  requiredFacilities?: string[]
 ) {
   const pgDate = dateStrToPgDate(bookingDate);
   const reqStart = timeToMinutes(startTime);
@@ -127,7 +128,13 @@ async function computeAlternatives(
     }),
     prisma.classroom.findUnique({
       where: { id: classroomId },
-      include: { floor: true },
+      include: {
+        floor: true,
+        facilities: {
+          where: { isOperational: true },
+          select: { facilityId: true },
+        },
+      },
     }),
   ]);
 
@@ -143,11 +150,17 @@ async function computeAlternatives(
     endTime: minutesToTime(s.end),
   }));
 
+  const targetFacilityIds =
+    requiredFacilities && requiredFacilities.length > 0
+      ? requiredFacilities
+      : targetRoom?.facilities?.map((cf) => cf.facilityId) ?? [];
+
   const otherRooms = await searchClassrooms({
     minCapacity: expectedAttendees ?? 1,
     date: bookingDate,
     startTime,
     endTime,
+    facilities: targetFacilityIds.length > 0 ? targetFacilityIds : undefined,
     availableOnly: true,
     preferredBuildingId: targetRoom?.floor.buildingId,
     preferredFloorNumber: targetRoom?.floor.floorNumber,

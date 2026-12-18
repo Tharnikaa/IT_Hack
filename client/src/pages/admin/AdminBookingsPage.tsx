@@ -9,7 +9,20 @@ export const AdminBookingsPage: React.FC = () => {
   const { user } = useAuth();
   const { bookings, classrooms, updateBookingStatus } = useData();
   const [statusFilter, setStatusFilter] = useState<BookingStatus | 'ALL'>('ALL');
+  const [actionError, setActionError] = useState<string | null>(null);
   const isHod = user?.role === 'HOD';
+
+  const handleStatusUpdate = async (
+    bookingId: string,
+    status: BookingStatus,
+    reason?: string
+  ) => {
+    setActionError(null);
+    const res = await updateBookingStatus(bookingId, status, reason);
+    if (!res.ok) {
+      setActionError(res.error || 'Failed to update booking.');
+    }
+  };
 
   const filtered = bookings.filter(
     (b) => statusFilter === 'ALL' || b.status === statusFilter
@@ -29,6 +42,7 @@ export const AdminBookingsPage: React.FC = () => {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as BookingStatus | 'ALL')}
+          aria-label="Filter bookings by status"
           className="px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm"
         >
           <option value="ALL">All Statuses</option>
@@ -38,6 +52,15 @@ export const AdminBookingsPage: React.FC = () => {
           <option value="CANCELLED">Cancelled</option>
         </select>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm"
+        >
+          {actionError}
+        </div>
+      )}
 
       <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg overflow-x-auto">
         <table className="w-full text-left border-collapse">
@@ -89,14 +112,16 @@ export const AdminBookingsPage: React.FC = () => {
                           <>
                             <button
                               type="button"
-                              onClick={() => updateBookingStatus(b.id, 'CONFIRMED')}
+                              aria-label={`Approve booking ${b.title}`}
+                              onClick={() => handleStatusUpdate(b.id, 'CONFIRMED')}
                               className="px-2.5 py-1 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
                             >
                               <Check className="w-3.5 h-3.5" /> Approve
                             </button>
                             <button
                               type="button"
-                              onClick={() => updateBookingStatus(b.id, 'REJECTED', 'Rejected by HOD')}
+                              aria-label={`Reject booking ${b.title}`}
+                              onClick={() => handleStatusUpdate(b.id, 'REJECTED', 'Rejected by HOD')}
                               className="px-2.5 py-1 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
                             >
                               <X className="w-3.5 h-3.5" /> Reject
@@ -108,7 +133,8 @@ export const AdminBookingsPage: React.FC = () => {
                       {b.status === 'CONFIRMED' && (
                         <button
                           type="button"
-                          onClick={() => updateBookingStatus(b.id, 'CANCELLED', 'Cancelled by Admin')}
+                          aria-label={`Cancel booking ${b.title}`}
+                          onClick={() => handleStatusUpdate(b.id, 'CANCELLED', 'Cancelled by Admin')}
                           className="px-2.5 py-1 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-secondary-text hover:text-occupied text-[12px] inline-flex items-center gap-1"
                         >
                           <Ban className="w-3.5 h-3.5" /> Cancel

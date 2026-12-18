@@ -14,11 +14,15 @@ interface AuthContextValue {
     regNumber: string,
     departmentCode?: DepartmentCode
   ) => Promise<{ ok: boolean; error?: string }>;
-  loginAsRole: (role: UserRole, departmentCode?: DepartmentCode, userId?: string) => Promise<void>;
+  loginAsRole: (
+    role: UserRole,
+    departmentCode?: DepartmentCode,
+    userId?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   register: (payload: {
     fullName: string;
     email: string;
-    password?: string;
+    password: string;
     regNumber?: string;
     departmentCode?: DepartmentCode;
     phone?: string;
@@ -154,31 +158,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       (departmentCode &&
         INITIAL_USERS.find((u) => u.role === role && u.departmentCode === departmentCode)) ||
       INITIAL_USERS.find((u) => u.role === role);
-    if (!found) return;
+    if (!found) {
+      return { ok: false, error: 'No demo account configured for this role.' };
+    }
 
     try {
       if (found.role === 'STUDENT' && found.regNumber) {
         const res = await api.loginStudentByReg(found.regNumber);
         setAuthToken(res.token);
         persistUser(mapApiUser(res.user));
-      } else {
-        const res = await api.login(found.email, 'Campus@123');
-        setAuthToken(res.token);
-        persistUser(mapApiUser(res.user));
+        return { ok: true };
       }
-    } catch {
-      // Fallback if backend is unreachable in local offline preview
-      persistUser(found);
+      const res = await api.demoLogin({
+        email: found.email,
+        role: found.role === 'DEAN' ? undefined : found.role,
+        departmentCode: found.departmentCode,
+      });
+      setAuthToken(res.token);
+      persistUser(mapApiUser(res.user));
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Unable to reach authentication server.';
+      return { ok: false, error: msg };
     }
   };
 
   const register: AuthContextValue['register'] = async (payload) => {
+    if (!payload.password || payload.password.length < 8) {
+      return { ok: false, error: 'Password must be at least 8 characters.' };
+    }
     const dept = MIT_DEPARTMENTS.find((d) => d.code === (payload.departmentCode || 'IT'));
     try {
       const res = await api.register({
         fullName: payload.fullName,
         email: payload.email,
-        password: payload.password || 'Campus@123',
+        password: payload.password,
         department: dept?.name,
         phone: payload.phone,
       });

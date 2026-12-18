@@ -1,8 +1,9 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { api, getAuthToken } from '../api/client';
+import { api, ApiError, getAuthToken } from '../api/client';
 import { useAuth } from './AuthContext';
 import {
   Booking,
+  BookingAlternatives,
   Building,
   Classroom,
   DepartmentCode,
@@ -18,18 +19,25 @@ import {
   User,
   UserRole,
 } from '../types';
-import {
-  INITIAL_BOOKINGS,
-  INITIAL_BUILDINGS,
-  INITIAL_CLASSROOMS,
-  INITIAL_FLOORS,
-  INITIAL_ISSUES,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_STAFF,
-  INITIAL_USERS,
-  MIT_DEPARTMENTS,
-  TODAY,
-} from '../data/mockData';
+import { getOffsetDateStr, getTodayDateStr } from '../utils/date';
+
+export interface CreateBookingResult {
+  ok: boolean;
+  error?: string;
+  booking?: Booking;
+  alternatives?: BookingAlternatives;
+}
+
+export interface CreateIssueResult {
+  ok: boolean;
+  error?: string;
+  issue?: MaintenanceIssue;
+}
+
+export interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
 
 interface DataContextValue {
   buildings: Building[];
@@ -40,17 +48,34 @@ interface DataContextValue {
   staff: MaintenanceStaff[];
   users: User[];
   notifications: NotificationItem[];
+  loading: boolean;
+  dataError: string | null;
 
-  getLiveRoomStatus: (classroom: Classroom, date?: string, startTime?: string, endTime?: string) => LiveRoomStatus;
-  checkBookingConflict: (classroomId: string, date: string, startTime: string, endTime: string, excludeBookingId?: string) => Booking | null;
+  getLiveRoomStatus: (
+    classroom: Classroom,
+    date?: string,
+    startTime?: string,
+    endTime?: string
+  ) => LiveRoomStatus;
+  checkBookingConflict: (
+    classroomId: string,
+    date: string,
+    startTime: string,
+    endTime: string,
+    excludeBookingId?: string
+  ) => Booking | null;
   createBooking: (
     input: Omit<Booking, 'id' | 'status' | 'createdAt'> & { userDepartmentCode?: DepartmentCode }
-  ) => { ok: boolean; error?: string; booking?: Booking };
-  updateBookingStatus: (bookingId: string, status: Booking['status'], reason?: string) => void;
+  ) => Promise<CreateBookingResult>;
+  updateBookingStatus: (
+    bookingId: string,
+    status: Booking['status'],
+    reason?: string
+  ) => Promise<ActionResult>;
 
   addClassroom: (room: Omit<Classroom, 'id'>) => void;
   updateClassroom: (id: string, updates: Partial<Classroom>) => void;
-  toggleClassroomMaintenance: (id: string) => void;
+  toggleClassroomMaintenance: (id: string) => Promise<ActionResult>;
 
   addBuilding: (b: Omit<Building, 'id' | 'totalFloors'>) => void;
   addFloor: (f: Omit<Floor, 'id'>) => void;
@@ -66,18 +91,31 @@ interface DataContextValue {
     locationType: IssueLocationType;
     locationDescription: string;
     category: IssueCategory;
+    aiPredictedCategory?: IssueCategory;
+    aiConfidence?: number;
+    aiSummary?: string;
     isSafetyHazard: boolean;
     makesRoomUnusable: boolean;
     description: string;
     images: string[];
-  }) => MaintenanceIssue;
-  assignStaffToIssue: (issueId: string, staffId: string, assignedBy: string) => void;
-  updateIssueStatus: (issueId: string, status: IssueStatus, changedBy: string, note: string, repairImages?: string[]) => void;
+  }) => Promise<CreateIssueResult>;
+  assignStaffToIssue: (
+    issueId: string,
+    staffId: string,
+    assignedBy: string
+  ) => Promise<ActionResult>;
+  updateIssueStatus: (
+    issueId: string,
+    status: IssueStatus,
+    changedBy: string,
+    note: string,
+    repairImages?: string[]
+  ) => Promise<ActionResult>;
 
   toggleUserActive: (userId: string) => void;
   changeUserRole: (userId: string, role: User['role']) => void;
-  markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: () => void;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextValue | undefined>(undefined);
@@ -100,10 +138,17 @@ const CATEGORY_SPECIALTY_KEYWORDS: Record<IssueCategory, string[]> = {
 
 export function doesIssueMatchStaffSpecialty(
   issue: Pick<MaintenanceIssue, 'category' | 'aiPredictedCategory'>,
-  staffProfile?: Pick<MaintenanceStaff, 'specialty'>
+  staffProfile?: Pick<MaintenanceStaff, 'specialty' | 'specializations'>
 ): boolean {
   if (!staffProfile) return false;
   const detectedCategory = issue.aiPredictedCategory || issue.category;
+  if (
+    Array.isArray(staffProfile.specializations) &&
+    staffProfile.specializations.length > 0 &&
+    staffProfile.specializations.includes(detectedCategory)
+  ) {
+    return true;
+  }
   const keywords = CATEGORY_SPECIALTY_KEYWORDS[detectedCategory] || ['general'];
   const specialty = staffProfile.specialty.toLowerCase();
   return keywords.some((kw) => specialty.includes(kw));
@@ -154,231 +199,294 @@ export function getVisibleNotifications(
   });
 }
 
+function mapApiBooking(b: Record<string, unknown>, fallbackUser?: User | null): Booking {
+  const rawRole = b.userRole ?? fallbackUser?.role ?? 'FACULTY';
+  return {
+    id: String(b.id),
+    classroomId: String(b.classroomId),
+    userId: String(b.userId || fallbackUser?.id || ''),
+    userName: String(b.userName || fallbackUser?.fullName || 'User'),
+    userRole: (rawRole === 'ADMIN' ? 'DEAN' : rawRole) as UserRole,
+    title: String(b.title || ''),
+    purpose: String(b.purpose || ''),
+    expectedAttendees: Number(b.expectedAttendees ?? 30),
+    bookingDate: String(b.bookingDate).slice(0, 10),
+    startTime: String(b.startTime),
+    endTime: String(b.endTime),
+    status: (b.status as Booking['status']) || 'CONFIRMED',
+    rejectionReason: b.rejectionReason ? String(b.rejectionReason) : undefined,
+    createdAt: String(b.createdAt || new Date().toISOString()),
+  };
+}
+
+function mapApiIssue(i: Record<string, unknown>, fallbackUser?: User | null): MaintenanceIssue {
+  const buildingObj = i.building as Record<string, unknown> | undefined;
+  const classroomObj = i.classroom as Record<string, unknown> | undefined;
+  const createdAt = String(i.createdAt || new Date().toISOString());
+  return {
+    id: String(i.id),
+    complaintId: String(i.complaintId),
+    reportedById: String(i.reportedBy || fallbackUser?.id || ''),
+    reportedByName: String(i.reporterName || fallbackUser?.fullName || 'Reporter'),
+    reporterRole: fallbackUser?.role || 'STUDENT',
+    reporterDepartmentCode: i.reporterDepartmentCode
+      ? (String(i.reporterDepartmentCode) as DepartmentCode)
+      : fallbackUser?.departmentCode,
+    buildingId: String(i.buildingId || buildingObj?.id || ''),
+    floorId: i.floorId ? String(i.floorId) : undefined,
+    classroomId: i.classroomId ? String(i.classroomId) : undefined,
+    locationType: (i.locationType as IssueLocationType) || 'CLASSROOM',
+    locationDescription: String(
+      i.locationDescription ||
+        classroomObj?.roomCode ||
+        i.roomCode ||
+        buildingObj?.name ||
+        i.buildingName ||
+        ''
+    ),
+    category: (i.category as IssueCategory) || 'OTHER',
+    aiPredictedCategory: i.aiPredictedCategory
+      ? (String(i.aiPredictedCategory) as IssueCategory)
+      : undefined,
+    priority: (i.priority as IssuePriority) || 'MEDIUM',
+    isSafetyHazard: Boolean(i.isSafetyHazard),
+    makesRoomUnusable: Boolean(i.makesRoomUnusable),
+    status: (i.status as IssueStatus) || 'PENDING',
+    assignedStaffId: i.assignedStaffId ? String(i.assignedStaffId) : undefined,
+    assignedStaffName: i.assignedStaffName ? String(i.assignedStaffName) : undefined,
+    description: String(i.description || ''),
+    images: [],
+    repairImages: [],
+    history: [
+      {
+        id: `h-init-${String(i.id)}`,
+        status: (i.status as IssueStatus) || 'PENDING',
+        changedBy: String(i.reporterName || fallbackUser?.fullName || 'System'),
+        note: 'Complaint logged on server.',
+        timestamp: createdAt,
+      },
+    ],
+    createdAt,
+    updatedAt: String(i.updatedAt || createdAt),
+  };
+}
+
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
-  const [buildings, setBuildings] = useState<Building[]>(INITIAL_BUILDINGS);
-  const [floors, setFloors] = useState<Floor[]>(INITIAL_FLOORS);
-  const [classrooms, setClassrooms] = useState<Classroom[]>(INITIAL_CLASSROOMS);
-  const [bookings, setBookings] = useState<Booking[]>(INITIAL_BOOKINGS);
-  const [issues, setIssues] = useState<MaintenanceIssue[]>(INITIAL_ISSUES);
-  const [staff, setStaff] = useState<MaintenanceStaff[]>(INITIAL_STAFF);
-  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [buildings, setBuildings] = useState<Building[]>([]);
+  const [floors, setFloors] = useState<Floor[]>([]);
+  const [classrooms, setClassrooms] = useState<Classroom[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [issues, setIssues] = useState<MaintenanceIssue[]>([]);
+  const [staff, setStaff] = useState<MaintenanceStaff[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user || !getAuthToken()) return;
-
-    // 1. Buildings & Floors
-    api
-      .getBuildings()
-      .then((res) => {
-        const rawBuildings = res.buildings as Array<Record<string, unknown>>;
-        if (!Array.isArray(rawBuildings) || rawBuildings.length === 0) return;
-        const mappedBuildings: Building[] = [];
-        const mappedFloors: Floor[] = [];
-        for (const b of rawBuildings) {
-          const floorsArr = (b.floors as Array<Record<string, unknown>>) || [];
-          mappedBuildings.push({
-            id: String(b.id),
-            name: String(b.name),
-            code: String(b.code),
-            blockName: b.blockName ? String(b.blockName) : undefined,
-            description: b.description ? String(b.description) : '',
-            totalFloors: floorsArr.length,
-          });
-          for (const f of floorsArr) {
-            mappedFloors.push({
-              id: String(f.id),
-              buildingId: String(b.id),
-              floorNumber: Number(f.floorNumber ?? 1),
-              floorName: String(f.floorName ?? `Floor ${f.floorNumber ?? 1}`),
-            });
-          }
-        }
-        setBuildings(mappedBuildings);
-        if (mappedFloors.length > 0) setFloors(mappedFloors);
-      })
-      .catch(() => {});
-
-    // 2. Classrooms
-    api
-      .searchClassrooms({})
-      .then((res) => {
-        const rawRooms = res.classrooms as Array<Record<string, unknown>>;
-        if (!Array.isArray(rawRooms) || rawRooms.length === 0) return;
-        const mapped: Classroom[] = rawRooms.map((r) => ({
-          id: String(r.id),
-          roomCode: String(r.roomCode),
-          roomNumber: String(r.roomNumber),
-          name: String(r.roomCode),
-          floorId: String(r.floorId),
-          buildingId: String(r.buildingId),
-          departmentCode: r.departmentCode ? (String(r.departmentCode) as DepartmentCode) : undefined,
-          isSharedComplex: Boolean(r.isSharedComplex),
-          seatingCapacity: Number(r.seatingCapacity ?? 60),
-          roomType: (r.roomType as Classroom['roomType']) || 'LECTURE_HALL',
-          status: (r.status as Classroom['status']) || 'ACTIVE',
-          maintenanceSource: (r.maintenanceSource as Classroom['maintenanceSource']) ?? null,
-          maintenanceUntil: r.maintenanceUntil ? String(r.maintenanceUntil).slice(0, 10) : null,
-          facilities: Array.isArray(r.facilities)
-            ? (r.facilities as Array<Record<string, unknown>>).map((f) => ({
-                id: String(f.id || f.facilityId),
-                name: String(f.name || 'Facility'),
-                icon: String(f.icon || 'Sparkles'),
-                quantity: Number(f.quantity ?? 1),
-                isOperational: f.isOperational !== false,
-              }))
-            : [],
-          mapPosition: { row: 1, col: 1 },
-        }));
-        setClassrooms(mapped);
-      })
-      .catch(() => {});
-
-    // 3. Bookings
-    api
-      .getBookings()
-      .then((res) => {
-        const rawBookings = res.bookings as Array<Record<string, unknown>>;
-        if (!Array.isArray(rawBookings)) return;
-        const mapped: Booking[] = rawBookings.map((b) => ({
-          id: String(b.id),
-          classroomId: String(b.classroomId),
-          userId: String(b.userId),
-          userName: String(b.userName || 'User'),
-          userRole: ((b.userRole === 'ADMIN' ? 'DEAN' : b.userRole) as UserRole) || 'FACULTY',
-          title: String(b.title || ''),
-          purpose: String(b.purpose || ''),
-          expectedAttendees: Number(b.expectedAttendees ?? 30),
-          bookingDate: String(b.bookingDate),
-          startTime: String(b.startTime),
-          endTime: String(b.endTime),
-          status: (b.status as Booking['status']) || 'CONFIRMED',
-          rejectionReason: b.rejectionReason ? String(b.rejectionReason) : undefined,
-          createdAt: String(b.createdAt || new Date().toISOString()),
-        }));
-        setBookings(mapped);
-      })
-      .catch(() => {});
-
-    // 4. Issues
-    api
-      .getIssues()
-      .then((res) => {
-        const rawIssues = res.issues as Array<Record<string, unknown>>;
-        if (!Array.isArray(rawIssues)) return;
-        const mapped: MaintenanceIssue[] = rawIssues.map((i) => ({
-          id: String(i.id),
-          complaintId: String(i.complaintId),
-          reportedById: String(i.reportedBy || ''),
-          reportedByName: String(i.reporterName || 'Reporter'),
-          reporterRole: 'STUDENT',
-          buildingId: String(i.buildingId || ''),
-          classroomId: i.classroomId ? String(i.classroomId) : undefined,
-          locationType: (i.locationType as IssueLocationType) || 'CLASSROOM',
-          locationDescription: String(i.locationDescription || i.roomCode || i.buildingName || ''),
-          category: (i.category as IssueCategory) || 'OTHER',
-          priority: (i.priority as IssuePriority) || 'MEDIUM',
-          isSafetyHazard: Boolean(i.isSafetyHazard),
-          makesRoomUnusable: Boolean(i.makesRoomUnusable),
-          status: (i.status as IssueStatus) || 'PENDING',
-          assignedStaffName: i.assignedStaffName ? String(i.assignedStaffName) : undefined,
-          description: String(i.description || ''),
-          images: [],
-          repairImages: [],
-          history: [],
-          createdAt: String(i.createdAt || new Date().toISOString()),
-          updatedAt: String(i.createdAt || new Date().toISOString()),
-        }));
-        setIssues(mapped);
-      })
-      .catch(() => {});
-
-    // 5. Staff & Users (for DEAN / HOD)
-    if (user.role === 'DEAN' || user.role === 'HOD') {
-      api
-        .getStaff()
-        .then((res) => {
-          const rawStaff = res.staff as Array<Record<string, unknown>>;
-          if (!Array.isArray(rawStaff) || rawStaff.length === 0) return;
-          const mapped: MaintenanceStaff[] = rawStaff.map((s) => ({
-            id: String(s.id),
-            userId: String(s.userId),
-            fullName: String(s.fullName),
-            email: String(s.email),
-            phone: String(s.phone || ''),
-            specialty: Array.isArray(s.specializations) && s.specializations.length > 0
-              ? String(s.specializations[0])
-              : 'General',
-            specializations: Array.isArray(s.specializations)
-              ? (s.specializations as IssueCategory[])
-              : [],
-            isAvailable: Boolean(s.isAvailable),
-            activeTasks: Number(s.activeTasks ?? 0),
-            maxCapacity: Number(s.maxActiveTasks ?? 5),
-            completedThisMonth: 0,
-            avgResolutionHours: 4,
-          }));
-          setStaff(mapped);
-        })
-        .catch(() => {});
-
-      api
-        .getUsers()
-        .then((res) => {
-          const rawUsers = res.users as Array<Record<string, unknown>>;
-          if (!Array.isArray(rawUsers) || rawUsers.length === 0) return;
-          const mapped: User[] = rawUsers.map((u) => {
-            const fullName = String(u.fullName || 'User');
-            const rawRole = String(u.role || 'STUDENT');
-            return {
-              id: String(u.id),
-              fullName,
-              username: u.username ? String(u.username) : undefined,
-              regNumber: u.regNumber ? String(u.regNumber) : undefined,
-              email: String(u.email || ''),
-              role: (rawRole === 'ADMIN' ? 'DEAN' : rawRole) as UserRole,
-              department: u.department ? String(u.department) : undefined,
-              departmentCode: u.departmentCode ? (String(u.departmentCode) as DepartmentCode) : undefined,
-              phone: u.phone ? String(u.phone) : undefined,
-              isActive: u.isActive !== false,
-              avatarInitials: fullName.split(/\s+/).map((p) => p[0]).join('').toUpperCase().slice(0, 2) || 'U',
-              createdAt: String(u.createdAt || new Date().toISOString()),
-            };
-          });
-          setUsers(mapped);
-        })
-        .catch(() => {});
+    if (!user || !getAuthToken()) {
+      setBuildings([]);
+      setFloors([]);
+      setClassrooms([]);
+      setBookings([]);
+      setIssues([]);
+      setStaff([]);
+      setUsers([]);
+      setNotifications([]);
+      setDataError(null);
+      return;
     }
 
-    // 6. Notifications
-    api
-      .getNotifications()
-      .then((res) => {
-        if (Array.isArray(res.items) && res.items.length > 0) {
-          const mapped: NotificationItem[] = res.items.map((raw) => {
-            const r = raw as Record<string, unknown>;
-            const type = String(r.type || '');
-            return {
+    let cancelled = false;
+    setLoading(true);
+    setDataError(null);
+
+    const loadAll = async () => {
+      try {
+        const requests: Array<Promise<void>> = [
+          api.getBuildings().then((res) => {
+            if (cancelled) return;
+            const rawBuildings = res.buildings as Array<Record<string, unknown>>;
+            if (!Array.isArray(rawBuildings)) return;
+            const mappedBuildings: Building[] = [];
+            const mappedFloors: Floor[] = [];
+            for (const b of rawBuildings) {
+              const floorsArr = (b.floors as Array<Record<string, unknown>>) || [];
+              mappedBuildings.push({
+                id: String(b.id),
+                name: String(b.name),
+                code: String(b.code),
+                blockName: b.blockName ? String(b.blockName) : undefined,
+                description: b.description ? String(b.description) : '',
+                totalFloors: floorsArr.length,
+              });
+              for (const f of floorsArr) {
+                mappedFloors.push({
+                  id: String(f.id),
+                  buildingId: String(b.id),
+                  floorNumber: Number(f.floorNumber ?? 1),
+                  floorName: String(f.floorName ?? `Floor ${f.floorNumber ?? 1}`),
+                });
+              }
+            }
+            setBuildings(mappedBuildings);
+            setFloors(mappedFloors);
+          }),
+          api.searchClassrooms({}).then((res) => {
+            if (cancelled) return;
+            const rawRooms = res.classrooms as Array<Record<string, unknown>>;
+            if (!Array.isArray(rawRooms)) return;
+            const mapped: Classroom[] = rawRooms.map((r) => ({
               id: String(r.id),
-              title: String(r.title || ''),
-              message: String(r.message || ''),
-              type: type.includes('BOOKING') ? 'BOOKING' : type.includes('ISSUE') || type.includes('ASSIGNMENT') ? 'MAINTENANCE' : 'SYSTEM',
-              isRead: Boolean(r.isRead),
-              createdAt: String(r.createdAt || new Date().toISOString()),
-              targetUserId: user.id,
-              isClassroomAllocated: type === 'BOOKING_CONFIRMED',
-              isNewRepair: type === 'ISSUE_ASSIGNED',
-              isReportedIssue: type.startsWith('ISSUE_'),
-              reportedById: user.id,
-            };
-          });
-          setNotifications(mapped);
+              roomCode: String(r.roomCode),
+              roomNumber: String(r.roomNumber),
+              name: String(r.roomCode),
+              floorId: String(r.floorId),
+              buildingId: String(r.buildingId),
+              departmentCode: r.departmentCode ? (String(r.departmentCode) as DepartmentCode) : undefined,
+              isSharedComplex: Boolean(r.isSharedComplex),
+              seatingCapacity: Number(r.seatingCapacity ?? 60),
+              roomType: (r.roomType as Classroom['roomType']) || 'LECTURE_HALL',
+              status: (r.status as Classroom['status']) || 'ACTIVE',
+              maintenanceSource: (r.maintenanceSource as Classroom['maintenanceSource']) ?? null,
+              maintenanceUntil: r.maintenanceUntil ? String(r.maintenanceUntil).slice(0, 10) : null,
+              facilities: Array.isArray(r.facilities)
+                ? (r.facilities as Array<Record<string, unknown>>).map((f) => ({
+                    id: String(f.id || f.facilityId),
+                    name: String(f.name || 'Facility'),
+                    icon: String(f.icon || 'Sparkles'),
+                    quantity: Number(f.quantity ?? 1),
+                    isOperational: f.isOperational !== false,
+                  }))
+                : [],
+              mapPosition: { row: 1, col: 1 },
+            }));
+            setClassrooms(mapped);
+          }),
+          api.getBookings().then((res) => {
+            if (cancelled) return;
+            const rawBookings = res.bookings as Array<Record<string, unknown>>;
+            if (!Array.isArray(rawBookings)) return;
+            setBookings(rawBookings.map((b) => mapApiBooking(b)));
+          }),
+          api.getIssues().then((res) => {
+            if (cancelled) return;
+            const rawIssues = res.issues as Array<Record<string, unknown>>;
+            if (!Array.isArray(rawIssues)) return;
+            setIssues(rawIssues.map((i) => mapApiIssue(i)));
+          }),
+          api.getNotifications().then((res) => {
+            if (cancelled) return;
+            if (Array.isArray(res.items)) {
+              const mapped: NotificationItem[] = res.items.map((raw) => {
+                const r = raw as Record<string, unknown>;
+                const type = String(r.type || '');
+                return {
+                  id: String(r.id),
+                  title: String(r.title || ''),
+                  message: String(r.message || ''),
+                  type: type.includes('BOOKING')
+                    ? 'BOOKING'
+                    : type.includes('ISSUE') || type.includes('ASSIGNMENT')
+                    ? 'MAINTENANCE'
+                    : 'SYSTEM',
+                  isRead: Boolean(r.isRead),
+                  createdAt: String(r.createdAt || new Date().toISOString()),
+                  targetUserId: user.id,
+                  isClassroomAllocated: type === 'BOOKING_CONFIRMED',
+                  isNewRepair: type === 'ISSUE_ASSIGNED',
+                  isReportedIssue: type.startsWith('ISSUE_'),
+                  reportedById: user.id,
+                };
+              });
+              setNotifications(mapped);
+            }
+          }),
+        ];
+
+        if (user.role === 'DEAN' || user.role === 'HOD') {
+          requests.push(
+            api.getStaff().then((res) => {
+              if (cancelled) return;
+              const rawStaff = res.staff as Array<Record<string, unknown>>;
+              if (!Array.isArray(rawStaff)) return;
+              const mapped: MaintenanceStaff[] = rawStaff.map((s) => ({
+                id: String(s.id),
+                userId: String(s.userId),
+                fullName: String(s.fullName),
+                email: String(s.email),
+                phone: String(s.phone || ''),
+                specialty:
+                  Array.isArray(s.specializations) && s.specializations.length > 0
+                    ? String(s.specializations[0])
+                    : 'General',
+                specializations: Array.isArray(s.specializations)
+                  ? (s.specializations as IssueCategory[])
+                  : [],
+                isAvailable: Boolean(s.isAvailable),
+                activeTasks: Number(s.activeTasks ?? 0),
+                maxCapacity: Number(s.maxActiveTasks ?? 5),
+                completedThisMonth: 0,
+                avgResolutionHours: 4,
+              }));
+              setStaff(mapped);
+            }),
+            api.getUsers().then((res) => {
+              if (cancelled) return;
+              const rawUsers = res.users as Array<Record<string, unknown>>;
+              if (!Array.isArray(rawUsers)) return;
+              const mapped: User[] = rawUsers.map((u) => {
+                const fullName = String(u.fullName || 'User');
+                const rawRole = String(u.role || 'STUDENT');
+                return {
+                  id: String(u.id),
+                  fullName,
+                  username: u.username ? String(u.username) : undefined,
+                  regNumber: u.regNumber ? String(u.regNumber) : undefined,
+                  email: String(u.email || ''),
+                  role: (rawRole === 'ADMIN' ? 'DEAN' : rawRole) as UserRole,
+                  department: u.department ? String(u.department) : undefined,
+                  departmentCode: u.departmentCode
+                    ? (String(u.departmentCode) as DepartmentCode)
+                    : undefined,
+                  phone: u.phone ? String(u.phone) : undefined,
+                  isActive: u.isActive !== false,
+                  avatarInitials:
+                    fullName
+                      .split(/\s+/)
+                      .map((p) => p[0])
+                      .join('')
+                      .toUpperCase()
+                      .slice(0, 2) || 'U',
+                  createdAt: String(u.createdAt || new Date().toISOString()),
+                };
+              });
+              setUsers(mapped);
+            })
+          );
         }
-      })
-      .catch(() => {
-        // Keep local notifications if backend is unavailable
-      });
+
+        await Promise.all(requests);
+      } catch (err) {
+        if (!cancelled) {
+          const msg =
+            err instanceof ApiError
+              ? err.message
+              : 'Failed to load campus data from server.';
+          setDataError(msg);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadAll();
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   const pushNotification = (n: Omit<NotificationItem, 'id' | 'isRead' | 'createdAt'>) => {
@@ -395,7 +503,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const getLiveRoomStatus = (
     classroom: Classroom,
-    date: string = TODAY,
+    date: string = getTodayDateStr(),
     startTime: string = '10:30',
     endTime: string = '11:30'
   ): LiveRoomStatus => {
@@ -439,7 +547,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
-  const createBooking: DataContextValue['createBooking'] = (input) => {
+  const createBooking: DataContextValue['createBooking'] = async (input) => {
+    if (!getAuthToken()) {
+      return { ok: false, error: 'Authentication required. Please sign in.' };
+    }
+
     const room = classrooms.find((c) => c.id === input.classroomId);
     if (!room) return { ok: false, error: 'Selected classroom not found.' };
 
@@ -457,35 +569,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    if (room.status === 'UNDER_MAINTENANCE') {
-      return { ok: false, error: `${room.roomCode} is currently Under Maintenance and cannot be booked.` };
-    }
     if (input.startTime >= input.endTime) {
       return { ok: false, error: 'End time must be after start time.' };
     }
-    if (input.expectedAttendees > room.seatingCapacity) {
-      return { ok: false, error: `Expected attendees (${input.expectedAttendees}) exceed room capacity (${room.seatingCapacity}).` };
-    }
-    const conflict = checkBookingConflict(input.classroomId, input.bookingDate, input.startTime, input.endTime);
-    if (conflict) {
-      return {
-        ok: false,
-        error: `Conflict detected: ${room.roomCode} is already booked (${conflict.startTime}–${conflict.endTime}) for "${conflict.title}".`,
-      };
-    }
 
-    const autoApprove =
-      input.userRole === 'DEAN' || input.userRole === 'HOD' || input.userRole === 'FACULTY';
-    const newBooking: Booking = {
-      ...input,
-      id: `bk-${Date.now()}`,
-      status: autoApprove ? 'CONFIRMED' : 'PENDING_APPROVAL',
-      createdAt: new Date().toISOString(),
-    };
-    setBookings((prev) => [newBooking, ...prev]);
-    if (getAuthToken()) {
-      api
-        .createBooking({
+    try {
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `bk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const res = await api.createBooking(
+        {
           classroomId: input.classroomId,
           title: input.title,
           purpose: input.purpose,
@@ -493,45 +588,87 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           bookingDate: input.bookingDate,
           startTime: input.startTime,
           endTime: input.endTime,
-        })
-        .catch(() => {});
+        },
+        idempotencyKey
+      );
+
+      const created = mapApiBooking(res.booking as Record<string, unknown>, user);
+      setBookings((prev) => [created, ...prev]);
+
+      const isConfirmed = created.status === 'CONFIRMED';
+      pushNotification({
+        title: isConfirmed ? 'Booking Confirmed' : 'Booking Request Submitted',
+        message: `${room.roomCode} reserved for "${created.title}" on ${created.bookingDate} (${created.startTime}–${created.endTime}).`,
+        type: 'BOOKING',
+        isClassroomAllocated: isConfirmed,
+        targetUserId: created.userId,
+        departmentCode: input.userDepartmentCode,
+        link:
+          input.userRole === 'DEAN' || input.userRole === 'HOD'
+            ? '/admin/bookings'
+            : '/faculty/bookings',
+      });
+
+      return { ok: true, booking: created };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const details = err.details as { alternatives?: BookingAlternatives } | undefined;
+        return {
+          ok: false,
+          error: err.message,
+          alternatives: details?.alternatives,
+        };
+      }
+      return { ok: false, error: 'Unable to reach booking server. Please try again.' };
     }
-    pushNotification({
-      title: autoApprove ? 'Booking Confirmed' : 'Booking Request Submitted',
-      message: `${room.roomCode} reserved for "${input.title}" on ${input.bookingDate} (${input.startTime}–${input.endTime}).`,
-      type: 'BOOKING',
-      isClassroomAllocated: autoApprove,
-      targetUserId: input.userId,
-      departmentCode: input.userDepartmentCode,
-      link: input.userRole === 'DEAN' || input.userRole === 'HOD' ? '/admin/bookings' : '/faculty/bookings',
-    });
-    return { ok: true, booking: newBooking };
   };
 
-  const updateBookingStatus = (bookingId: string, status: Booking['status'], reason?: string) => {
-    setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, status, rejectionReason: reason } : b))
-    );
-    if (getAuthToken()) {
-      if (status === 'CONFIRMED') {
-        api.approveBooking(bookingId).catch(() => {});
-      } else if (status === 'REJECTED') {
-        api.rejectBooking(bookingId, reason || 'Rejected by Dean/HOD').catch(() => {});
-      } else if (status === 'CANCELLED') {
-        api.cancelBooking(bookingId, reason).catch(() => {});
-      }
+  const updateBookingStatus: DataContextValue['updateBookingStatus'] = async (
+    bookingId,
+    status,
+    reason
+  ) => {
+    if (!getAuthToken()) {
+      return { ok: false, error: 'Authentication required.' };
     }
-    const target = bookings.find((b) => b.id === bookingId);
-    if (target) {
-      const booker = users.find((u) => u.id === target.userId);
-      pushNotification({
-        title: `Booking ${status.replace('_', ' ')}`,
-        message: `"${target.title}" on ${target.bookingDate} is now ${status.toLowerCase().replace('_', ' ')}.`,
-        type: 'BOOKING',
-        isClassroomAllocated: status === 'CONFIRMED',
-        targetUserId: target.userId,
-        departmentCode: booker?.departmentCode,
-      });
+    try {
+      let res: { booking: unknown } | undefined;
+      if (status === 'CONFIRMED') {
+        res = await api.approveBooking(bookingId);
+      } else if (status === 'REJECTED') {
+        res = await api.rejectBooking(bookingId, reason || 'Rejected by Dean/HOD');
+      } else if (status === 'CANCELLED') {
+        res = await api.cancelBooking(bookingId, reason);
+      }
+
+      const serverBooking = res?.booking
+        ? mapApiBooking(res.booking as Record<string, unknown>)
+        : null;
+
+      setBookings((prev) =>
+        prev.map((b) =>
+          b.id === bookingId
+            ? serverBooking ?? { ...b, status, rejectionReason: reason }
+            : b
+        )
+      );
+
+      const target = serverBooking || bookings.find((b) => b.id === bookingId);
+      if (target) {
+        const booker = users.find((u) => u.id === target.userId);
+        pushNotification({
+          title: `Booking ${status.replace('_', ' ')}`,
+          message: `"${target.title}" on ${target.bookingDate} is now ${status.toLowerCase().replace('_', ' ')}.`,
+          type: 'BOOKING',
+          isClassroomAllocated: status === 'CONFIRMED',
+          targetUserId: target.userId,
+          departmentCode: booker?.departmentCode,
+        });
+      }
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Failed to update booking status.';
+      return { ok: false, error: msg };
     }
   };
 
@@ -544,29 +681,37 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setClassrooms((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
   };
 
-  const toggleClassroomMaintenance = (id: string) => {
+  const toggleClassroomMaintenance: DataContextValue['toggleClassroomMaintenance'] = async (id) => {
+    if (!getAuthToken()) {
+      return { ok: false, error: 'Authentication required.' };
+    }
     const current = classrooms.find((c) => c.id === id);
     const nextStatus = current?.status === 'ACTIVE' ? 'UNDER_MAINTENANCE' : 'ACTIVE';
-    setClassrooms((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        return {
-          ...c,
-          status: nextStatus,
-          maintenanceSource: nextStatus === 'UNDER_MAINTENANCE' ? 'MANUAL' : null,
-          maintenanceUntil: nextStatus === 'UNDER_MAINTENANCE' ? '2026-12-22' : null,
-        };
-      })
-    );
-    if (getAuthToken()) {
-      api
-        .updateClassroomStatus(id, {
-          status: nextStatus,
-          ...(nextStatus === 'UNDER_MAINTENANCE'
-            ? { maintenanceUntil: '2026-12-22', confirmCancelBookings: true }
-            : {}),
+    const maintenanceUntil = nextStatus === 'UNDER_MAINTENANCE' ? getOffsetDateStr(4) : undefined;
+
+    try {
+      await api.updateClassroomStatus(id, {
+        status: nextStatus,
+        ...(nextStatus === 'UNDER_MAINTENANCE'
+          ? { maintenanceUntil, confirmCancelBookings: true }
+          : {}),
+      });
+
+      setClassrooms((prev) =>
+        prev.map((c) => {
+          if (c.id !== id) return c;
+          return {
+            ...c,
+            status: nextStatus,
+            maintenanceSource: nextStatus === 'UNDER_MAINTENANCE' ? 'MANUAL' : null,
+            maintenanceUntil: maintenanceUntil ?? null,
+          };
         })
-        .catch(() => {});
+      );
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Failed to update classroom status.';
+      return { ok: false, error: msg };
     }
   };
 
@@ -581,250 +726,226 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
-  const createIssue: DataContextValue['createIssue'] = (input) => {
-    const priority: IssuePriority = input.isSafetyHazard
-      ? 'CRITICAL'
-      : input.makesRoomUnusable
-      ? 'HIGH'
-      : input.category === 'ELECTRICAL' || input.category === 'PLUMBING'
-      ? 'HIGH'
-      : 'MEDIUM';
+  const createIssue: DataContextValue['createIssue'] = async (input) => {
+    if (!getAuthToken()) {
+      return { ok: false, error: 'Authentication required. Please sign in.' };
+    }
 
-    const count = issues.length + 41;
-    const complaintId = `CMP-2026-00${count}`;
-    const now = new Date().toISOString();
+    try {
+      const fd = new FormData();
+      fd.append('locationType', input.locationType);
+      if (input.buildingId) fd.append('buildingId', input.buildingId);
+      if (input.floorId) fd.append('floorId', input.floorId);
+      if (input.classroomId) fd.append('classroomId', input.classroomId);
+      if (input.locationDescription) fd.append('locationDescription', input.locationDescription);
+      fd.append('category', input.category);
+      if (input.aiPredictedCategory) fd.append('aiPredictedCategory', input.aiPredictedCategory);
+      if (typeof input.aiConfidence === 'number') {
+        fd.append('aiConfidence', String(input.aiConfidence));
+      }
+      if (input.aiSummary) fd.append('aiSummary', input.aiSummary);
+      fd.append('isSafetyHazard', String(input.isSafetyHazard));
+      fd.append('makesRoomUnusable', String(input.makesRoomUnusable));
+      fd.append('description', input.description);
 
-    const deptCode = input.reporterDepartmentCode || 'IT';
-    const deptInfo = MIT_DEPARTMENTS.find((d) => d.code === deptCode);
-    const routedToHodId = deptInfo ? `u-hod-${deptInfo.code.toLowerCase()}` : undefined;
-    const routedToHodName = deptInfo?.hodName;
+      for (let i = 0; i < input.images.length; i++) {
+        const res = await fetch(input.images[i]);
+        const blob = await res.blob();
+        fd.append('images', blob, `issue-photo-${i + 1}.jpg`);
+      }
 
-    const matchingStaff = staff
-      .filter(
-        (s) =>
-          s.isAvailable &&
-          s.activeTasks < s.maxCapacity &&
-          doesIssueMatchStaffSpecialty(
-            { category: input.category, aiPredictedCategory: input.category },
-            s
+      const res = await api.createIssue(fd);
+      const created = mapApiIssue(res.issue as Record<string, unknown>, user);
+      setIssues((prev) => [created, ...prev]);
+
+      if (input.makesRoomUnusable && input.classroomId) {
+        setClassrooms((prev) =>
+          prev.map((c) =>
+            c.id === input.classroomId
+              ? { ...c, status: 'UNDER_MAINTENANCE', maintenanceSource: 'ISSUE' }
+              : c
           )
-      )
-      .sort((a, b) => a.activeTasks - b.activeTasks);
-    const routedStaff = matchingStaff[0];
+        );
+      }
 
-    const newIssue: MaintenanceIssue = {
-      id: `iss-${Date.now()}`,
-      complaintId,
-      reportedById: input.reportedById,
-      reportedByName: input.reportedByName,
-      reporterRole: input.reporterRole,
-      reporterDepartmentCode: deptCode,
-      routedToHodId,
-      routedToHodName,
-      buildingId: input.buildingId,
-      floorId: input.floorId,
-      classroomId: input.classroomId,
-      locationType: input.locationType,
-      locationDescription: input.locationDescription,
-      category: input.category,
-      aiPredictedCategory: input.category,
-      aiConfidence: 0.91,
-      aiSummary: `AI detected ${input.category.toLowerCase().replace(/_/g, ' ')} issue from description & context.`,
-      priority,
-      isSafetyHazard: input.isSafetyHazard,
-      makesRoomUnusable: input.makesRoomUnusable,
-      status: routedStaff ? 'ASSIGNED' : 'PENDING',
-      assignedStaffId: routedStaff?.id,
-      assignedStaffName: routedStaff?.fullName,
-      description: input.description,
-      images: input.images,
-      repairImages: [],
-      history: [
-        {
-          id: `h-${Date.now()}`,
-          status: routedStaff ? 'ASSIGNED' : 'PENDING',
-          changedBy: `${input.reportedByName} (${deptCode})`,
-          note: routedStaff
-            ? `Auto-routed to ${routedStaff.fullName} (${routedStaff.specialty}).`
-            : routedToHodName
-            ? `Routed to ${deptCode} HOD (${routedToHodName}).`
-            : 'Complaint registered and auto-prioritized.',
-          timestamp: now,
-        },
-      ],
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    setIssues((prev) => [newIssue, ...prev]);
-
-    if (routedStaff) {
-      setStaff((prev) =>
-        prev.map((s) => (s.id === routedStaff.id ? { ...s, activeTasks: s.activeTasks + 1 } : s))
-      );
+      const deptCode = input.reporterDepartmentCode || user?.departmentCode || 'IT';
       pushNotification({
-        title: `New Repair Assigned (${complaintId})`,
-        message: `${input.category.replace(/_/g, ' ')} • ${input.locationDescription}`,
-        type: 'MAINTENANCE',
-        isNewRepair: true,
-        targetUserId: routedStaff.userId,
-        link: '/staff/tasks',
+        title: `${deptCode} Dept Issue: ${created.complaintId}`,
+        message: `${created.category.replace(/_/g, ' ')} • ${created.locationDescription}`,
+        type: created.priority === 'CRITICAL' ? 'ALERT' : 'MAINTENANCE',
+        departmentCode: deptCode,
+        link: '/admin/maintenance',
       });
+
+      return { ok: true, issue: created };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Failed to submit maintenance issue.';
+      return { ok: false, error: msg };
     }
-
-    if (input.makesRoomUnusable && input.classroomId) {
-      setClassrooms((prev) =>
-        prev.map((c) =>
-          c.id === input.classroomId
-            ? { ...c, status: 'UNDER_MAINTENANCE', maintenanceSource: 'ISSUE' }
-            : c
-        )
-      );
-    }
-
-    pushNotification({
-      title: `${deptCode} Dept Issue: ${complaintId}`,
-      message: `Routed to ${routedToHodName || 'HOD'} • ${input.locationDescription}`,
-      type: priority === 'CRITICAL' ? 'ALERT' : 'MAINTENANCE',
-      departmentCode: deptCode,
-      link: '/admin/maintenance',
-    });
-
-    return newIssue;
   };
 
-  const assignStaffToIssue = (issueId: string, staffId: string, assignedBy: string) => {
+  const assignStaffToIssue: DataContextValue['assignStaffToIssue'] = async (
+    issueId,
+    staffId,
+    assignedBy
+  ) => {
+    if (!getAuthToken()) {
+      return { ok: false, error: 'Authentication required.' };
+    }
     const member = staff.find((s) => s.id === staffId);
     const targetIssue = issues.find((i) => i.id === issueId);
-    if (!member || !targetIssue || !doesIssueMatchStaffSpecialty(targetIssue, member)) return;
-    const now = new Date().toISOString();
-
-    setIssues((prev) =>
-      prev.map((iss) => {
-        if (iss.id !== issueId) return iss;
-        return {
-          ...iss,
-          status: 'ASSIGNED',
-          assignedStaffId: member.id,
-          assignedStaffName: member.fullName,
-          updatedAt: now,
-          history: [
-            ...iss.history,
-            {
-              id: `h-${Date.now()}`,
-              status: 'ASSIGNED',
-              changedBy: assignedBy,
-              note: `Assigned to ${member.fullName} (${member.specialty}).`,
-              timestamp: now,
-            },
-          ],
-        };
-      })
-    );
-
-    setStaff((prev) =>
-      prev.map((s) => (s.id === staffId ? { ...s, activeTasks: s.activeTasks + 1 } : s))
-    );
-    if (getAuthToken()) {
-      api.assignStaff(issueId, { staffId }).catch(() => {});
+    if (!member || !targetIssue || !doesIssueMatchStaffSpecialty(targetIssue, member)) {
+      return { ok: false, error: 'Selected staff member does not match issue specialty.' };
     }
 
-    pushNotification({
-      title: 'Maintenance Task Assigned',
-      message: `${member.fullName} assigned to issue ${targetIssue.complaintId}.`,
-      type: 'MAINTENANCE',
-      isReportedIssue: true,
-      reportedById: targetIssue.reportedById,
-      departmentCode: targetIssue.reporterDepartmentCode,
-    });
+    try {
+      await api.assignStaff(issueId, { staffId });
+      const now = new Date().toISOString();
 
-    pushNotification({
-      title: `New Repair Assigned (${targetIssue.complaintId})`,
-      message: `${targetIssue.category.replace(/_/g, ' ')} • ${targetIssue.locationDescription}`,
-      type: 'MAINTENANCE',
-      isNewRepair: true,
-      targetUserId: member.userId,
-      link: '/staff/tasks',
-    });
+      setIssues((prev) =>
+        prev.map((iss) => {
+          if (iss.id !== issueId) return iss;
+          return {
+            ...iss,
+            status: 'ASSIGNED',
+            assignedStaffId: member.id,
+            assignedStaffName: member.fullName,
+            updatedAt: now,
+            history: [
+              ...iss.history,
+              {
+                id: `h-${Date.now()}`,
+                status: 'ASSIGNED',
+                changedBy: assignedBy,
+                note: `Assigned to ${member.fullName} (${member.specialty}).`,
+                timestamp: now,
+              },
+            ],
+          };
+        })
+      );
+
+      setStaff((prev) =>
+        prev.map((s) => (s.id === staffId ? { ...s, activeTasks: s.activeTasks + 1 } : s))
+      );
+
+      pushNotification({
+        title: 'Maintenance Task Assigned',
+        message: `${member.fullName} assigned to issue ${targetIssue.complaintId}.`,
+        type: 'MAINTENANCE',
+        isReportedIssue: true,
+        reportedById: targetIssue.reportedById,
+        departmentCode: targetIssue.reporterDepartmentCode,
+      });
+
+      pushNotification({
+        title: `New Repair Assigned (${targetIssue.complaintId})`,
+        message: `${targetIssue.category.replace(/_/g, ' ')} • ${targetIssue.locationDescription}`,
+        type: 'MAINTENANCE',
+        isNewRepair: true,
+        targetUserId: member.userId,
+        link: '/staff/tasks',
+      });
+
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Failed to assign staff.';
+      return { ok: false, error: msg };
+    }
   };
 
-  const updateIssueStatus = (
-    issueId: string,
-    status: IssueStatus,
-    changedBy: string,
-    note: string,
-    repairImages: string[] = []
+  const updateIssueStatus: DataContextValue['updateIssueStatus'] = async (
+    issueId,
+    status,
+    changedBy,
+    note,
+    repairImages = []
   ) => {
-    const now = new Date().toISOString();
+    if (!getAuthToken()) {
+      return { ok: false, error: 'Authentication required.' };
+    }
     const target = issues.find((i) => i.id === issueId);
 
-    setIssues((prev) =>
-      prev.map((iss) => {
-        if (iss.id !== issueId) return iss;
-        return {
-          ...iss,
-          status,
-          resolutionNotes: status === 'RESOLVED' || status === 'CLOSED' ? note : iss.resolutionNotes,
-          repairImages: repairImages.length > 0 ? [...iss.repairImages, ...repairImages] : iss.repairImages,
-          updatedAt: now,
-          history: [
-            ...iss.history,
-            {
-              id: `h-${Date.now()}`,
-              status,
-              changedBy,
-              note,
-              timestamp: now,
-            },
-          ],
-        };
-      })
-    );
-    if (getAuthToken()) {
+    try {
       if (status === 'PENDING' && (target?.status === 'RESOLVED' || target?.status === 'CLOSED')) {
-        api.reopenIssue(issueId, note).catch(() => {});
+        await api.reopenIssue(issueId, note);
       } else {
         const fd = new FormData();
         fd.append('status', status);
         if (note) fd.append('note', note);
         if (status === 'RESOLVED' && note) fd.append('resolutionNotes', note);
-        api.updateIssueStatus(issueId, fd).catch(() => {});
+        for (let i = 0; i < repairImages.length; i++) {
+          const res = await fetch(repairImages[i]);
+          const blob = await res.blob();
+          fd.append('images', blob, `repair-photo-${i + 1}.jpg`);
+        }
+        await api.updateIssueStatus(issueId, fd);
       }
-    }
 
-    if ((status === 'RESOLVED' || status === 'CLOSED') && target?.classroomId) {
-      setClassrooms((prev) =>
-        prev.map((c) =>
-          c.id === target.classroomId && c.maintenanceSource === 'ISSUE'
-            ? { ...c, status: 'ACTIVE', maintenanceSource: null, maintenanceUntil: null }
-            : c
-        )
+      const now = new Date().toISOString();
+      setIssues((prev) =>
+        prev.map((iss) => {
+          if (iss.id !== issueId) return iss;
+          return {
+            ...iss,
+            status,
+            resolutionNotes:
+              status === 'RESOLVED' || status === 'CLOSED' ? note : iss.resolutionNotes,
+            repairImages:
+              repairImages.length > 0 ? [...iss.repairImages, ...repairImages] : iss.repairImages,
+            updatedAt: now,
+            history: [
+              ...iss.history,
+              {
+                id: `h-${Date.now()}`,
+                status,
+                changedBy,
+                note,
+                timestamp: now,
+              },
+            ],
+          };
+        })
       );
-      if (target.assignedStaffId) {
-        setStaff((prev) =>
-          prev.map((s) =>
-            s.id === target.assignedStaffId
-              ? {
-                  ...s,
-                  activeTasks: Math.max(0, s.activeTasks - 1),
-                  completedThisMonth: s.completedThisMonth + 1,
-                }
-              : s
+
+      if ((status === 'RESOLVED' || status === 'CLOSED') && target?.classroomId) {
+        setClassrooms((prev) =>
+          prev.map((c) =>
+            c.id === target.classroomId && c.maintenanceSource === 'ISSUE'
+              ? { ...c, status: 'ACTIVE', maintenanceSource: null, maintenanceUntil: null }
+              : c
           )
         );
+        if (target.assignedStaffId) {
+          setStaff((prev) =>
+            prev.map((s) =>
+              s.id === target.assignedStaffId
+                ? {
+                    ...s,
+                    activeTasks: Math.max(0, s.activeTasks - 1),
+                    completedThisMonth: s.completedThisMonth + 1,
+                  }
+                : s
+            )
+          );
+        }
       }
-    }
 
-    if (target) {
-      pushNotification({
-        title: `Issue ${target.complaintId}: ${status.replace('_', ' ')}`,
-        message: `Your reported issue ${target.complaintId} is now ${status.toLowerCase().replace('_', ' ')}.`,
-        type: 'MAINTENANCE',
-        isReportedIssue: true,
-        reportedById: target.reportedById,
-        departmentCode: target.reporterDepartmentCode,
-        link: '/student/issues',
-      });
+      if (target) {
+        pushNotification({
+          title: `Issue ${target.complaintId}: ${status.replace('_', ' ')}`,
+          message: `Your reported issue ${target.complaintId} is now ${status.toLowerCase().replace('_', ' ')}.`,
+          type: 'MAINTENANCE',
+          isReportedIssue: true,
+          reportedById: target.reportedById,
+          departmentCode: target.reporterDepartmentCode,
+          link: '/student/issues',
+        });
+      }
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Failed to update issue status.';
+      return { ok: false, error: msg };
     }
   };
 
@@ -836,18 +957,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
   };
 
-  const markNotificationRead = (id: string) => {
+  const markNotificationRead = async (id: string) => {
+    if (!getAuthToken()) return;
+    await api.markNotificationRead(id);
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-    if (getAuthToken()) {
-      api.markNotificationRead(id).catch(() => {});
-    }
   };
 
-  const markAllNotificationsRead = () => {
+  const markAllNotificationsRead = async () => {
+    if (!getAuthToken()) return;
+    await api.markAllNotificationsRead();
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    if (getAuthToken()) {
-      api.markAllNotificationsRead().catch(() => {});
-    }
   };
 
   return (
@@ -861,6 +980,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         staff,
         users,
         notifications,
+        loading,
+        dataError,
         getLiveRoomStatus,
         checkBookingConflict,
         createBooking,

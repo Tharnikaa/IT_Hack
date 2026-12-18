@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { z } from 'zod';
+import { env } from '../config/env';
 import { prisma } from '../config/db';
 import { authenticateJWT, authIpLimiter, loginLimiter } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
@@ -194,6 +195,60 @@ router.post('/student-reg', loginLimiter, validateBody(studentRegSchema), async 
 
 router.post('/logout', authenticateJWT, (_req, res) => {
   res.json({ message: 'Logged out successfully.' });
+});
+
+const demoLoginSchema = z.object({
+  email: z.string().email().optional(),
+  role: z.enum(['DEAN', 'HOD', 'FACULTY', 'MAINTENANCE_STAFF', 'STUDENT']).optional(),
+  departmentCode: z.string().max(20).optional(),
+});
+
+// Non-production demo quick-login without embedding passwords in client code
+router.post('/demo-login', loginLimiter, validateBody(demoLoginSchema), async (req, res, next) => {
+  try {
+    if (env.nodeEnv === 'production') {
+      throw new AppError(403, 'Demo login is disabled in production.', 'FORBIDDEN');
+    }
+
+    const { email, role, departmentCode } = req.body as z.infer<typeof demoLoginSchema>;
+    const user = await prisma.user.findFirst({
+      where: {
+        isActive: true,
+        ...(email ? { email: email.toLowerCase().trim() } : {}),
+        ...(role ? { role } : {}),
+        ...(departmentCode ? { departmentCode } : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (!user) {
+      throw new AppError(404, 'Demo account not found.', 'USER_NOT_FOUND');
+    }
+
+    const token = signJwt({
+      userId: user.id,
+      role: user.role,
+      email: user.email,
+      tv: user.tokenVersion,
+    });
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        username: user.username,
+        regNumber: user.regNumber,
+        email: user.email,
+        role: user.role,
+        department: user.department,
+        departmentCode: user.departmentCode,
+        phone: user.phone,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.get('/me', authenticateJWT, async (req, res, next) => {

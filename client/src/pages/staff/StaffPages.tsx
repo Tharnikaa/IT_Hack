@@ -111,6 +111,7 @@ export const StaffTasksPage: React.FC<{ completedOnly?: boolean }> = ({
   const [nextStatus, setNextStatus] = useState<IssueStatus>('IN_PROGRESS');
   const [note, setNote] = useState('');
   const [repairImages, setRepairImages] = useState<string[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -124,16 +125,21 @@ export const StaffTasksPage: React.FC<{ completedOnly?: boolean }> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleUpdate = (e: React.FormEvent) => {
+  const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTask) return;
-    updateIssueStatus(
+    setActionError(null);
+    const res = await updateIssueStatus(
       editingTask.id,
       nextStatus,
       user?.fullName || staffProfile?.fullName || 'Staff',
       note || `Status updated to ${nextStatus}`,
       repairImages
     );
+    if (!res.ok) {
+      setActionError(res.error || 'Failed to update task status.');
+      return;
+    }
     setEditingTask(null);
     setNote('');
     setRepairImages([]);
@@ -198,17 +204,35 @@ export const StaffTasksPage: React.FC<{ completedOnly?: boolean }> = ({
       )}
 
       {editingTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-deep-navy/50 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Update maintenance status"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-deep-navy/50 p-4"
+        >
           <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-6">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-light-outline dark:border-dark-outline">
               <div>
                 <span className="font-mono text-mono-sm text-accent-teal">{editingTask.complaintId}</span>
                 <h2 className="text-headline-md font-semibold">Update Maintenance Status</h2>
               </div>
-              <button type="button" onClick={() => setEditingTask(null)}>
+              <button
+                type="button"
+                aria-label="Close status update dialog"
+                onClick={() => setEditingTask(null)}
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {actionError && (
+              <div
+                role="alert"
+                className="mb-3 p-2.5 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm"
+              >
+                {actionError}
+              </div>
+            )}
 
             <form onSubmit={handleUpdate} className="space-y-4">
               <div>

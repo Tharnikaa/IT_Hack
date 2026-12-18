@@ -23,7 +23,8 @@ import { DeptFloorPlan } from '../../components/dept/DeptFloorPlan';
 import { DeptClassroomDetailsPanel } from '../../components/dept/DeptClassroomDetailsPanel';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
-import { MIT_DEPARTMENTS, TODAY } from '../../data/mockData';
+import { MIT_DEPARTMENTS } from '../../data/mockData';
+import { getTodayDateStr } from '../../utils/date';
 import { Classroom, DepartmentCode, LiveRoomStatus } from '../../types';
 
 const toAlhcStatus = (s: LiveRoomStatus): ALHCStatus => {
@@ -75,15 +76,16 @@ export const FloorMapPage: React.FC = () => {
     [classrooms, activeDeptCode]
   );
 
+  const today = getTodayDateStr();
   const getDeptStatus = (c: Classroom): ALHCStatus =>
-    toAlhcStatus(getLiveRoomStatus(c, TODAY));
+    toAlhcStatus(getLiveRoomStatus(c, today));
 
   const getActiveBooking = (c: Classroom) => {
     if (c.status === 'UNDER_MAINTENANCE') return undefined;
     return bookings.find(
       (b) =>
         b.classroomId === c.id &&
-        b.bookingDate === TODAY &&
+        b.bookingDate === today &&
         b.status === 'CONFIRMED' &&
         b.startTime < '11:30' &&
         b.endTime > '10:30'
@@ -98,7 +100,7 @@ export const FloorMapPage: React.FC = () => {
   // Dynamically derived floor statistics from the active layout's classrooms
   const floorStats = useMemo(() => {
     if (effectiveLayout === 'DEPT') {
-      const statuses = deptClassrooms.map((c) => toAlhcStatus(getLiveRoomStatus(c, TODAY)));
+      const statuses = deptClassrooms.map((c) => toAlhcStatus(getLiveRoomStatus(c, today)));
       return {
         total: deptClassrooms.length,
         available: statuses.filter((s) => s === 'available').length,
@@ -124,7 +126,7 @@ export const FloorMapPage: React.FC = () => {
 
     if (effectiveLayout === 'DEPT') {
       deptClassrooms.forEach((c) => {
-        const st = toAlhcStatus(getLiveRoomStatus(c, TODAY));
+        const st = toAlhcStatus(getLiveRoomStatus(c, today));
         const matchSearch =
           !q ||
           c.roomCode.toLowerCase().includes(q) ||

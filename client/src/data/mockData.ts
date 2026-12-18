@@ -1,3 +1,4 @@
+import { getTodayDateStr } from '../utils/date';
 import {
   Building,
   Floor,
@@ -10,7 +11,7 @@ import {
   DepartmentInfo,
 } from '../types';
 
-export const TODAY = '2026-12-18';
+export const TODAY = getTodayDateStr();
 
 export const MIT_DEPARTMENTS: DepartmentInfo[] = [
   { code: 'AE', name: 'Aeronautical Engineering', hodName: 'Dr. C. Senthilkumar', hodUsername: 'hod.ae' },

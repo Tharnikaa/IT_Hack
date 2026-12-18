@@ -47,7 +47,7 @@ export const LoginPage: React.FC = () => {
 
   const [selectedRole, setSelectedRole] = useState<UserRole>('DEAN');
   const [username, setUsername] = useState('dean.jayashree');
-  const [password, setPassword] = useState('••••••••');
+  const [password, setPassword] = useState('');
   const [regNumber, setRegNumber] = useState('2023506001');
   const [studentDept, setStudentDept] = useState<DepartmentCode>('IT');
   const [error, setError] = useState('');
@@ -61,7 +61,7 @@ export const LoginPage: React.FC = () => {
       setStudentDept(sample?.departmentCode || 'IT');
     } else {
       setUsername(sample?.username || '');
-      setPassword('••••••••');
+      setPassword('');
     }
   };
 
@@ -149,13 +149,19 @@ export const LoginPage: React.FC = () => {
             <label className="block text-label-sm font-semibold uppercase tracking-wider text-secondary-text mb-2">
               1. Select Login Role Criteria
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div
+              role="radiogroup"
+              aria-label="Select login role criteria"
+              className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+            >
               {ROLE_OPTIONS.map((opt) => {
                 const active = selectedRole === opt.role;
                 return (
                   <button
                     key={opt.role}
                     type="button"
+                    role="radio"
+                    aria-checked={active}
                     onClick={() => handleSelectRole(opt.role)}
                     className={`p-2.5 rounded-DEFAULT border text-left transition-all ${
                       active
@@ -175,7 +181,10 @@ export const LoginPage: React.FC = () => {
           </div>
 
           {error && (
-            <div className="mb-4 p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm">
+            <div
+              role="alert"
+              className="mb-4 p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm"
+            >
               {error}
             </div>
           )}
@@ -248,6 +257,8 @@ export const LoginPage: React.FC = () => {
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      aria-label="Password"
                       className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
                     />
                   </div>
@@ -279,7 +290,12 @@ export const LoginPage: React.FC = () => {
                   key={u.id}
                   type="button"
                   onClick={async () => {
-                    await loginAsRole(u.role, u.departmentCode, u.id);
+                    setError('');
+                    const res = await loginAsRole(u.role, u.departmentCode, u.id);
+                    if (!res.ok) {
+                      setError(res.error || 'Demo login failed.');
+                      return;
+                    }
                     navigate(ROLE_HOME[u.role]);
                   }}
                   className="px-2.5 py-1 rounded-DEFAULT border border-light-outline dark:border-dark-outline bg-light-surface-container-low dark:bg-dark-surface-container text-[11px] hover:border-accent-teal transition-colors"
@@ -312,12 +328,19 @@ export const RegisterPage: React.FC = () => {
   const [fullName, setFullName] = useState('');
   const [regNumber, setRegNumber] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [departmentCode, setDepartmentCode] = useState<DepartmentCode>('IT');
   const [phone, setPhone] = useState('');
+  const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await register({ fullName, email, regNumber, departmentCode, phone });
+    setError('');
+    const res = await register({ fullName, email, password, regNumber, departmentCode, phone });
+    if (!res.ok) {
+      setError(res.error || 'Registration failed.');
+      return;
+    }
     navigate('/student');
   };
 
@@ -334,6 +357,15 @@ export const RegisterPage: React.FC = () => {
         <p className="text-body-sm text-secondary-text mt-1 mb-6">
           Register your MIT department and Registration Number.
         </p>
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm"
+          >
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -374,6 +406,21 @@ export const RegisterPage: React.FC = () => {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="priya.d@mitindia.edu"
+                className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-label-lg font-medium mb-1">Password</label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 8 chars (upper, lower, number, symbol)"
                 className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
               />
             </div>

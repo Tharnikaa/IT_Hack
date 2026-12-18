@@ -322,9 +322,14 @@ export async function listIssuesEDF(params: {
     Array<{
       id: string;
       complaint_id: string;
+      reported_by: string;
+      building_id: string;
+      floor_id: string | null;
+      classroom_id: string | null;
       status: IssueStatus;
       priority: IssuePriority;
       category: IssueCategory;
+      ai_predicted_category: IssueCategory | null;
       location_type: IssueLocationType;
       location_description: string | null;
       description: string;
@@ -336,12 +341,15 @@ export async function listIssuesEDF(params: {
       building_name: string;
       room_code: string | null;
       reporter_name: string;
+      reporter_department_code: string | null;
+      assigned_staff_id: string | null;
       assigned_staff_name: string | null;
       assignment_id: string | null;
       assignment_status: AssignmentStatus | null;
     }>
   >`
-    SELECT i.id, i.complaint_id, i.status, i.priority, i.category, i.location_type,
+    SELECT i.id, i.complaint_id, i.reported_by, i.building_id, i.floor_id, i.classroom_id,
+           i.status, i.priority, i.category, i.ai_predicted_category, i.location_type,
            i.location_description, i.description, i.is_safety_hazard, i.makes_room_unusable,
            i.created_at,
            COALESCE(
@@ -366,6 +374,8 @@ export async function listIssuesEDF(params: {
            b.name AS building_name,
            c.room_code,
            u.full_name AS reporter_name,
+           u.department_code AS reporter_department_code,
+           a.staff_id AS assigned_staff_id,
            su.full_name AS assigned_staff_name,
            a.id AS assignment_id,
            a.assignment_status
@@ -389,9 +399,14 @@ export async function listIssuesEDF(params: {
   return rows.map((r) => ({
     id: r.id,
     complaintId: r.complaint_id,
+    reportedBy: r.reported_by,
+    buildingId: r.building_id,
+    floorId: r.floor_id,
+    classroomId: r.classroom_id,
     status: r.status,
     priority: r.priority,
     category: r.category,
+    aiPredictedCategory: r.ai_predicted_category,
     locationType: r.location_type,
     locationDescription: r.location_description,
     description: r.description,
@@ -403,6 +418,8 @@ export async function listIssuesEDF(params: {
     buildingName: r.building_name,
     roomCode: r.room_code,
     reporterName: r.reporter_name,
+    reporterDepartmentCode: r.reporter_department_code,
+    assignedStaffId: r.assigned_staff_id,
     assignedStaffName: r.assigned_staff_name,
     assignmentId: r.assignment_id,
     assignmentStatus: r.assignment_status,
