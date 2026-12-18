@@ -3,50 +3,15 @@ import { Link } from 'react-router-dom';
 import {
   Wrench,
   CheckSquare,
-  Clock,
   ClipboardList,
   X,
   Upload,
 } from 'lucide-react';
-import { useData } from '../../context/DataContext';
+import { isTaskForStaff, useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { KpiCard } from '../../components/KpiCard';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
-import { IssueCategory, IssueStatus, MaintenanceIssue, MaintenanceStaff } from '../../types';
-
-const CATEGORY_SPECIALTY_KEYWORDS: Record<IssueCategory, string[]> = {
-  PROJECTOR_SMART_BOARD: ['electrical', 'av'],
-  ELECTRICAL: ['electrical', 'av'],
-  INTERNET_NETWORK: ['electrical', 'av', 'network'],
-  PLUMBING: ['plumbing', 'hvac'],
-  AIR_CONDITIONING: ['hvac', 'plumbing'],
-  FURNITURE_SHORTAGE: ['carpentry', 'general'],
-  FURNITURE_DEFECT: ['carpentry', 'general'],
-  CLEANING: ['carpentry', 'general', 'cleaning'],
-  OTHER: ['carpentry', 'general'],
-};
-
-function doesIssueMatchStaffSpecialty(
-  issue: MaintenanceIssue,
-  staffProfile?: MaintenanceStaff
-): boolean {
-  if (!staffProfile) return false;
-  const detectedCategory = issue.aiPredictedCategory || issue.category;
-  const keywords = CATEGORY_SPECIALTY_KEYWORDS[detectedCategory] || ['general'];
-  const specialty = staffProfile.specialty.toLowerCase();
-  return keywords.some((kw) => specialty.includes(kw));
-}
-
-function isTaskForStaff(
-  issue: MaintenanceIssue,
-  staffProfile?: MaintenanceStaff
-): boolean {
-  if (!staffProfile) return false;
-  if (issue.assignedStaffId) {
-    return issue.assignedStaffId === staffProfile.id;
-  }
-  return doesIssueMatchStaffSpecialty(issue, staffProfile);
-}
+import { IssueStatus, MaintenanceIssue } from '../../types';
 
 export const StaffDashboardPage: React.FC = () => {
   const { user } = useAuth();
@@ -75,7 +40,7 @@ export const StaffDashboardPage: React.FC = () => {
         </Link>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <KpiCard
           title="Assigned Active Tasks"
           value={active.length}
@@ -89,13 +54,6 @@ export const StaffDashboardPage: React.FC = () => {
           subtitle="Verified repairs"
           icon={<CheckSquare className="w-5 h-5" />}
           accent="available"
-        />
-        <KpiCard
-          title="Avg Resolution Time"
-          value={`${staffProfile?.avgResolutionHours || 3.4} hrs`}
-          subtitle="This month SLA"
-          icon={<Clock className="w-5 h-5" />}
-          accent="navy"
         />
       </div>
 

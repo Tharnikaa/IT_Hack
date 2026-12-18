@@ -192,6 +192,11 @@ export interface NotificationItem {
   title: string;
   message: string;
   type: 'BOOKING' | 'MAINTENANCE' | 'SYSTEM' | 'ALERT';
+  isClassroomAllocated?: boolean;
+  isReportedIssue?: boolean;
+  isNewRepair?: boolean;
+  targetUserId?: string;
+  reportedById?: string;
   departmentCode?: DepartmentCode;
   isRead: boolean;
   createdAt: string;

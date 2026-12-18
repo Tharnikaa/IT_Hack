@@ -279,7 +279,7 @@ export const LoginPage: React.FC = () => {
                   key={u.id}
                   type="button"
                   onClick={() => {
-                    loginAsRole(u.role, u.departmentCode);
+                    loginAsRole(u.role, u.departmentCode, u.id);
                     navigate(ROLE_HOME[u.role]);
                   }}
                   className="px-2.5 py-1 rounded-DEFAULT border border-light-outline dark:border-dark-outline bg-light-surface-container-low dark:bg-dark-surface-container text-[11px] hover:border-accent-teal transition-colors"

@@ -13,6 +13,34 @@ export async function createNotification(
   tx?: Prisma.TransactionClient
 ) {
   const client = tx ?? prisma;
+  const recipient = await client.user.findUnique({
+    where: { id: params.userId },
+    select: { role: true },
+  });
+
+  // Faculty should only receive classroom allocated (BOOKING_CONFIRMED) notifications.
+  if (recipient?.role === UserRole.FACULTY && params.type !== NotificationType.BOOKING_CONFIRMED) {
+    return null;
+  }
+
+  // Students should only receive classroom allocated and their reported issue notifications.
+  const studentAllowedTypes: NotificationType[] = [
+    NotificationType.BOOKING_CONFIRMED,
+    NotificationType.ISSUE_STATUS_UPDATED,
+    NotificationType.ISSUE_RESOLVED,
+  ];
+  if (recipient?.role === UserRole.STUDENT && !studentAllowedTypes.includes(params.type)) {
+    return null;
+  }
+
+  // Repair/maintenance staff should only receive new repair assignment (ISSUE_ASSIGNED) notifications.
+  if (
+    recipient?.role === UserRole.MAINTENANCE_STAFF &&
+    params.type !== NotificationType.ISSUE_ASSIGNED
+  ) {
+    return null;
+  }
+
   return client.notification.create({
     data: {
       userId: params.userId,

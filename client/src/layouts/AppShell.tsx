@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { useData } from '../context/DataContext';
+import { getVisibleNotifications, useData } from '../context/DataContext';
 import { UserRole } from '../types';
 
 interface NavItem {
@@ -124,7 +124,6 @@ const ROLE_NAV: Record<UserRole, { group: string; items: NavItem[] }[]> = {
         { label: 'Staff Dashboard', to: '/staff', icon: <LayoutDashboard className="w-4 h-4" /> },
         { label: 'My Assigned Tasks', to: '/staff/tasks', icon: <ClipboardList className="w-4 h-4" /> },
         { label: 'Completed Tasks', to: '/staff/completed', icon: <CheckSquare className="w-4 h-4" /> },
-        { label: 'Interactive Floor Map', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
       ],
     },
   ],
@@ -149,12 +148,7 @@ export const AppShell: React.FC = () => {
 
   if (!user) return null;
 
-  const visibleNotifications =
-    user.role === 'DEAN' || !user.departmentCode
-      ? notifications
-      : notifications.filter(
-          (n) => !n.departmentCode || n.departmentCode === user.departmentCode
-        );
+  const visibleNotifications = getVisibleNotifications(notifications, user);
 
   const unreadCount = visibleNotifications.filter((n) => !n.isRead).length;
   const navGroups = ROLE_NAV[user.role];

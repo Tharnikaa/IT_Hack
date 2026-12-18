@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   Mail,
 } from 'lucide-react';
-import { useData } from '../../context/DataContext';
+import { getVisibleNotifications, useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -16,12 +16,7 @@ export const NotificationsPage: React.FC = () => {
   const { user } = useAuth();
   const { notifications, markNotificationRead, markAllNotificationsRead } = useData();
 
-  const visibleNotifications =
-    user?.role === 'DEAN' || !user?.departmentCode
-      ? notifications
-      : notifications.filter(
-          (n) => !n.departmentCode || n.departmentCode === user.departmentCode
-        );
+  const visibleNotifications = getVisibleNotifications(notifications, user);
 
   return (
     <div className="max-w-3xl space-y-6">

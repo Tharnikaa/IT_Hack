@@ -32,8 +32,23 @@ const KEYWORD_MAP: Array<{ category: IssueCategory; keywords: RegExp; summary: s
     summary: 'Damaged or defective furniture item detected from description.',
   },
   {
+    category: 'AIR_CONDITIONING',
+    keywords: /\b(ac|a\/c|air\s*condition|cooling|hvac|thermostat|vent|compressor)\b/i,
+    summary: 'Air conditioning or HVAC cooling issue detected from description.',
+  },
+  {
+    category: 'PLUMBING',
+    keywords: /\b(water|leak|pipe|tap|flush|sink|drain|plumb|washroom|toilet)\b/i,
+    summary: 'Plumbing or water supply/drainage issue detected from description.',
+  },
+  {
+    category: 'INTERNET_NETWORK',
+    keywords: /\b(wifi|wi-fi|network|internet|lan|router|ethernet|connectivity)\b/i,
+    summary: 'Network or internet connectivity issue detected from description.',
+  },
+  {
     category: 'CLEANING',
-    keywords: /\b(clean|dirty|trash|garbage|spill|dust|stain|odor|smell|sweeping|mop|washroom)\b/i,
+    keywords: /\b(clean|dirty|trash|garbage|spill|dust|stain|odor|smell|sweeping|mop)\b/i,
     summary: 'Cleanliness or housekeeping attention required.',
   },
 ];

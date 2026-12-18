@@ -44,7 +44,7 @@ export const FloorMapPage: React.FC = () => {
   const { classrooms, bookings, getLiveRoomStatus } = useData();
 
   const canViewDeptLayout =
-    user?.role === 'DEAN' || user?.role === 'HOD' || user?.role === 'FACULTY';
+    user?.role === 'DEAN' || user?.role === 'HOD' || user?.role === 'FACULTY' || user?.role === 'STUDENT';
   const isDean = user?.role === 'DEAN';
 
   const [layoutMode, setLayoutMode] = useState<'ALHC' | 'DEPT'>('ALHC');
