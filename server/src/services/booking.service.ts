@@ -1,6 +1,7 @@
 import { BookingStatus, UserRole } from '@prisma/client';
 import { ALGO } from '../config/algorithms';
 import { prisma, withRetry } from '../config/db';
+import { SPAM } from '../config/spam';
 import { AppError, ConflictError, UnprocessableError } from '../utils/errors';
 import {
   dateStrToPgDate,
@@ -190,6 +191,35 @@ export async function createBooking(input: CreateBookingInput) {
   }
 
   validateBookingRules(input);
+
+  if (SPAM.mode !== 'OFF' && input.userRole === 'STUDENT') {
+    const dayAgo = new Date(Date.now() - 24 * 3600 * 1000);
+    const [pendingCount, dailyCount] = await Promise.all([
+      prisma.booking.count({
+        where: { userId: input.userId, status: 'PENDING_APPROVAL' },
+      }),
+      prisma.booking.count({
+        where: { userId: input.userId, createdAt: { gt: dayAgo } },
+      }),
+    ]);
+
+    if (pendingCount >= SPAM.booking.maxPending) {
+      throw new AppError(
+        429,
+        `You already have ${SPAM.booking.maxPending} pending booking requests. Please wait for approval before submitting more.`,
+        'BOOKING_PENDING_LIMIT'
+      );
+    }
+
+    if (dailyCount >= SPAM.booking.maxPerDay) {
+      throw new AppError(
+        429,
+        `Daily booking request limit (${SPAM.booking.maxPerDay}/24h) reached.`,
+        'BOOKING_DAILY_LIMIT',
+        { retryAfterSeconds: 3600 }
+      );
+    }
+  }
 
   const pgDate = dateStrToPgDate(input.bookingDate);
   const pgStart = hhmmToPgTime(input.startTime);
@@ -450,6 +480,27 @@ export async function cancelBooking(params: {
         },
         tx
       );
+    } else if (SPAM.mode !== 'OFF') {
+      const dayAgo = new Date(Date.now() - 24 * 3600 * 1000);
+      const cancelCount = await tx.booking.count({
+        where: {
+          userId: booking.userId,
+          status: 'CANCELLED',
+          updatedAt: { gt: dayAgo },
+        },
+      });
+      if (cancelCount >= SPAM.booking.cancelChurn) {
+        await notifyAdmins(
+          {
+            type: 'BOOKING_CANCELLED',
+            title: 'High Booking Cancellation Activity',
+            message: `User has cancelled ${cancelCount} bookings in the last 24 hours.`,
+            referenceType: 'BOOKING',
+            referenceId: booking.id,
+          },
+          tx
+        );
+      }
     }
 
     return res;

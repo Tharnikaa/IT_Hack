@@ -1,8 +1,12 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import disposableDomains from 'disposable-email-domains';
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { prisma } from '../config/db';
+import { SPAM } from '../config/spam';
 import { authenticateJWT, authIpLimiter, loginLimiter } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { AppError } from '../utils/errors';
@@ -18,12 +22,44 @@ const strongPassword = z
   .regex(/[0-9]/, 'Password must contain a number')
   .regex(/[^A-Za-z0-9]/, 'Password must contain a special character');
 
+const disposableDomainSet = new Set<string>(disposableDomains as string[]);
+
+const registerLimiter = rateLimit({
+  windowMs: SPAM.registration.rateLimitWindowMs,
+  limit: SPAM.registration.rateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many registration attempts from this IP. Please try again later.', code: 'RATE_LIMITED' },
+});
+
+export function signRegisterFormToken(ts: number = Date.now()): string {
+  const sig = crypto.createHmac('sha256', env.jwtSecret).update(String(ts)).digest('hex');
+  return `${ts}.${sig}`;
+}
+
+export function verifyRegisterFormToken(token: string, now: number = Date.now()): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const ts = Number(parts[0]);
+  if (!Number.isFinite(ts)) return false;
+  const expectedSig = crypto.createHmac('sha256', env.jwtSecret).update(parts[0]).digest('hex');
+  const sigBuf = Buffer.from(parts[1], 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return false;
+  }
+  const elapsed = now - ts;
+  return elapsed >= SPAM.registration.minFillMs && elapsed <= SPAM.registration.maxFillMs;
+}
+
 const registerSchema = z.object({
   fullName: z.string().min(2).max(255),
   email: z.string().email().max(255),
   password: strongPassword,
   department: z.string().max(120).optional(),
   phone: z.string().max(40).optional(),
+  website: z.string().optional(),
+  formToken: z.string().optional(),
 });
 
 const loginSchema = z
@@ -48,10 +84,32 @@ const changePasswordSchema = z.object({
 
 router.use(authIpLimiter);
 
+router.get('/register-token', (_req, res) => {
+  res.json({ formToken: signRegisterFormToken() });
+});
+
 // Public registration ALWAYS creates a STUDENT; any role field is ignored
-router.post('/register', validateBody(registerSchema), async (req, res, next) => {
+router.post('/register', registerLimiter, validateBody(registerSchema), async (req, res, next) => {
   try {
+    if (SPAM.mode !== 'OFF') {
+      if (req.body.website && String(req.body.website).trim().length > 0) {
+        throw new AppError(400, 'Registration could not be completed.', 'REGISTRATION_REJECTED');
+      }
+      if (!req.body.formToken || !verifyRegisterFormToken(req.body.formToken)) {
+        throw new AppError(400, 'Registration could not be completed.', 'REGISTRATION_REJECTED');
+      }
+    }
+
     const email = req.body.email.toLowerCase().trim();
+    const emailDomain = email.split('@')[1] ?? '';
+    if (SPAM.mode !== 'OFF' && disposableDomainSet.has(emailDomain)) {
+      throw new AppError(
+        400,
+        'Disposable email addresses are not permitted.',
+        'DISPOSABLE_EMAIL_NOT_ALLOWED'
+      );
+    }
+
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw new AppError(409, 'Email is already registered.', 'EMAIL_EXISTS');

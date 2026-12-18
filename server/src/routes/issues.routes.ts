@@ -18,6 +18,13 @@ import {
   reopenIssue,
   updateIssueStatus,
 } from '../services/issue.service';
+import {
+  appealSpamRejection,
+  getSpamQueue,
+  getSpamStats,
+  reviewSpamIssue,
+} from '../services/spam/spamReview.service';
+import { assertIssueImagesValid } from '../services/spam/imageModeration';
 import { AppError } from '../utils/errors';
 import { param } from '../utils/params';
 
@@ -31,6 +38,13 @@ router.post('/issues/classify', uploadImagesMiddleware, async (req, res, next) =
     const description = String(req.body?.description ?? '').trim();
     if (!description) {
       throw new AppError(400, 'Description is required for issue classification.', 'DESCRIPTION_REQUIRED');
+    }
+
+    if (files && files.length > 0) {
+      await assertIssueImagesValid(
+        files.map((f) => ({ mimeType: f.mimetype, buffer: f.buffer })),
+        { requirePhoto: false }
+      );
     }
 
     const result = await classifyMaintenanceIssue({
@@ -146,6 +160,19 @@ router.get('/issues/track/:complaintId', async (req, res, next) => {
         id: issue.id,
         complaintId: issue.complaintId,
         status: issue.status,
+        ...(issue.spamStatus === 'QUARANTINED' && !isAdmin
+          ? { displayStatus: 'Under review' }
+          : {}),
+        ...(isAdmin
+          ? {
+              spamStatus: issue.spamStatus,
+              spamScore: issue.spamScore ? Number(issue.spamScore) : null,
+              spamReasons: issue.spamReasons,
+            }
+          : {}),
+        ...(isReporter && issue.spamStatus === 'CONFIRMED_SPAM' && issue.status === 'REJECTED'
+          ? { canAppeal: true }
+          : {}),
         priority: issue.priority,
         category: issue.category,
         locationType: issue.locationType,
@@ -223,6 +250,11 @@ router.get('/issues', validateQuery(listIssuesQuerySchema), async (req, res, nex
 router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
   let saved: ValidatedUpload[] = [];
   try {
+    const files = req.files as Express.Multer.File[] | undefined;
+    await assertIssueImagesValid(
+      files?.map((f) => ({ mimeType: f.mimetype, buffer: f.buffer }))
+    );
+
     const body = req.body as Record<string, string | undefined>;
     if (!body.locationType || !body.description) {
       throw new AppError(400, 'locationType and description are required.', 'VALIDATION_ERROR');
@@ -234,7 +266,6 @@ router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
       throw new AppError(400, 'Invalid category.', 'VALIDATION_ERROR');
     }
 
-    const files = req.files as Express.Multer.File[] | undefined;
     saved = await validateAndSaveImages(files, 'issues');
 
     const issue = await createMaintenanceIssue({
@@ -257,6 +288,7 @@ router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
       description: body.description,
       imageUrls: saved.map((s) => s.relativeUrl),
       imageBuffers: saved.map((s) => ({ mimeType: s.mimeType, buffer: s.buffer })),
+      skipImageModeration: true,
     });
 
     res.status(201).json({ issue });
@@ -492,6 +524,73 @@ router.patch(
         reason: req.body.reason,
       });
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// 13. Admin Spam Review Queue & Stats
+router.get('/admin/spam-queue', authorizeRoles('ADMIN'), async (_req, res, next) => {
+  try {
+    const result = await getSpamQueue();
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/admin/spam/stats', authorizeRoles('ADMIN'), async (_req, res, next) => {
+  try {
+    const stats = await getSpamStats();
+    res.json(stats);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch(
+  '/issues/:id/spam-review',
+  authorizeRoles('ADMIN'),
+  validateBody(
+    z.object({
+      verdict: z.enum(['NOT_SPAM', 'SPAM']),
+      note: z.string().max(500).optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const updated = await reviewSpamIssue({
+        issueId: param(req.params.id),
+        adminId: req.user!.id,
+        verdict: req.body.verdict,
+        note: req.body.note,
+      });
+      res.json({ issue: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/issues/:id/appeal',
+  validateBody(z.object({ reason: z.string().max(500).optional() }).optional().default({})),
+  async (req, res, next) => {
+    try {
+      const updated = await appealSpamRejection({
+        issueId: param(req.params.id),
+        userId: req.user!.id,
+        reason: req.body?.reason,
+      });
+      res.json({
+        issue: {
+          id: updated.id,
+          complaintId: updated.complaintId,
+          status: updated.status,
+          displayStatus: 'Under review',
+        },
+      });
     } catch (err) {
       next(err);
     }

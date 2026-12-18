@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { DepartmentCode, UserRole } from '../../types';
 import { INITIAL_USERS, MIT_DEPARTMENTS } from '../../data/mockData';
+import { DISPOSABLE_DOMAINS } from '../../utils/spamDetector';
 
 const ROLE_HOME: Record<UserRole, string> = {
   DEAN: '/admin',
@@ -332,10 +333,21 @@ export const RegisterPage: React.FC = () => {
   const [departmentCode, setDepartmentCode] = useState<DepartmentCode>('IT');
   const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
+  const [website, setWebsite] = useState('');
+  const [formLoadedAt] = useState(() => Date.now());
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (website.trim().length > 0 || Date.now() - formLoadedAt < 3000) {
+      setError('Registration could not be completed. Please wait a moment and try again.');
+      return;
+    }
+    const domain = email.toLowerCase().trim().split('@')[1] || '';
+    if (DISPOSABLE_DOMAINS.has(domain)) {
+      setError('Disposable email addresses are not permitted.');
+      return;
+    }
     const res = await register({ fullName, email, password, regNumber, departmentCode, phone });
     if (!res.ok) {
       setError(res.error || 'Registration failed.');
@@ -368,6 +380,16 @@ export const RegisterPage: React.FC = () => {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <input
+            type="text"
+            name="website"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+            tabIndex={-1}
+            autoComplete="off"
+            aria-hidden="true"
+            className="hidden"
+          />
           <div>
             <label className="block text-label-lg font-medium mb-1">Full Name</label>
             <div className="relative">

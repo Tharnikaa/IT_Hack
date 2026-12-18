@@ -5,6 +5,7 @@ import {
   IssuePriority,
   IssueStatus,
   Prisma,
+  SpamStatus,
 } from '@prisma/client';
 import { ALGO, CATEGORY_DEFAULT_PRIORITY } from '../config/algorithms';
 import { prisma } from '../config/db';
@@ -13,6 +14,7 @@ import { generateComplaintId } from '../utils/complaintId';
 import { AppError, UnprocessableError } from '../utils/errors';
 import { classifyMaintenanceIssue } from './aiClassifier.service';
 import { createNotification, notifyAdmins } from './notification.service';
+import { evaluateIssueSpam } from './spam/spamScorer';
 
 export type TransitionActor = 'ADMIN' | 'ASSIGNED_STAFF';
 
@@ -23,7 +25,7 @@ const TRANSITIONS: Record<IssueStatus, Partial<Record<IssueStatus, TransitionAct
   ON_HOLD: { IN_PROGRESS: ['ASSIGNED_STAFF', 'ADMIN'] },
   RESOLVED: { CLOSED: ['ADMIN'], PENDING: ['ADMIN'] },
   CLOSED: { PENDING: ['ADMIN'] },
-  REJECTED: {},
+  REJECTED: { PENDING: ['ADMIN'] },
 };
 
 export function canTransitionIssue(from: IssueStatus, to: IssueStatus, actor: TransitionActor): boolean {
@@ -131,6 +133,7 @@ export async function createMaintenanceIssue(params: {
   description: string;
   imageUrls: string[];
   imageBuffers?: Array<{ mimeType: string; buffer: Buffer }>;
+  skipImageModeration?: boolean;
 }) {
   let resolvedBuildingId = params.buildingId;
   let resolvedFloorId = params.floorId ?? null;
@@ -172,6 +175,16 @@ export async function createMaintenanceIssue(params: {
       throw new AppError(400, 'classroomId/classroomFacilityId must be omitted for non-classroom issues.', 'INVALID_LOCATION');
     }
   }
+
+  // Run Stage 1-5 spam pipeline before AI classification so rejected requests fail fast
+  const spam = await evaluateIssueSpam({
+    userId: params.reportedBy,
+    description: params.description,
+    locationDescription: params.locationDescription,
+    isSafetyHazard: Boolean(params.isSafetyHazard),
+    imageBuffers: params.imageBuffers,
+    skipImageModeration: params.skipImageModeration,
+  });
 
   let finalCategory = params.category;
   let aiPredictedCategory = params.aiPredictedCategory ?? null;
@@ -219,6 +232,10 @@ export async function createMaintenanceIssue(params: {
         makesRoomUnusable: Boolean(params.makesRoomUnusable),
         status: 'PENDING',
         description: params.description,
+        spamScore: spam.spamScore,
+        spamStatus: spam.spamStatus,
+        spamReasons: spam.spamReasons ?? Prisma.JsonNull,
+        textHash: spam.textHash,
       },
       include: {
         building: true,
@@ -229,10 +246,11 @@ export async function createMaintenanceIssue(params: {
 
     if (params.imageUrls.length > 0) {
       await tx.issueImage.createMany({
-        data: params.imageUrls.map((url) => ({
+        data: params.imageUrls.map((url, idx) => ({
           issueId: issue.id,
           imageUrl: url,
           imageType: 'REPORTED',
+          phash: spam.imagePhashes[idx] ?? null,
           uploadedBy: params.reportedBy,
         })),
       });
@@ -248,21 +266,28 @@ export async function createMaintenanceIssue(params: {
       },
     });
 
-    await notifyAdmins(
-      {
-        type: 'ISSUE_CREATED',
-        title: `New ${priority} Issue (${complaintId})`,
-        message: `${finalCategory.replace(/_/g, ' ')} reported in ${issue.classroom?.roomCode ?? issue.building.name}.`,
-        referenceType: 'ISSUE',
-        referenceId: issue.id,
-      },
-      tx
-    );
+    if (spam.spamStatus !== 'QUARANTINED') {
+      await notifyAdmins(
+        {
+          type: 'ISSUE_CREATED',
+          title: `New ${priority} Issue (${complaintId})`,
+          message: `${finalCategory.replace(/_/g, ' ')} reported in ${issue.classroom?.roomCode ?? issue.building.name}.`,
+          referenceType: 'ISSUE',
+          referenceId: issue.id,
+        },
+        tx
+      );
+    }
 
     return issue;
   });
 
-  return created;
+  // Never expose internal spam fields to the reporter on creation
+  const { spamScore: _ss, spamStatus: _st, spamReasons: _sr, textHash: _th, ...publicIssue } = created;
+  return {
+    ...publicIssue,
+    ...(created.spamStatus === 'QUARANTINED' ? { displayStatus: 'Under review' } : {}),
+  };
 }
 
 export async function listIssuesEDF(params: {
@@ -281,6 +306,7 @@ export async function listIssuesEDF(params: {
 
   if (params.role === 'MAINTENANCE_STAFF') {
     conditions.push(
+      Prisma.sql`i.spam_status IN ('CLEAN', 'FLAGGED')`,
       Prisma.sql`EXISTS (
         SELECT 1 FROM staff_assignments sa
         JOIN maintenance_staff ms ON ms.id = sa.staff_id
@@ -302,7 +328,9 @@ export async function listIssuesEDF(params: {
     } else {
       conditions.push(Prisma.sql`i.reported_by = ${params.userId}::uuid`);
     }
-  } else if (params.role !== 'ADMIN' && params.role !== 'DEAN') {
+  } else if (params.role === 'ADMIN' || params.role === 'DEAN') {
+    conditions.push(Prisma.sql`i.spam_status IN ('CLEAN', 'FLAGGED')`);
+  } else {
     conditions.push(Prisma.sql`i.reported_by = ${params.userId}::uuid`);
   }
 
@@ -346,12 +374,16 @@ export async function listIssuesEDF(params: {
       assigned_staff_name: string | null;
       assignment_id: string | null;
       assignment_status: AssignmentStatus | null;
+      spam_status: SpamStatus;
+      spam_score: number | null;
+      spam_reasons: unknown;
     }>
   >`
     SELECT i.id, i.complaint_id, i.reported_by, i.building_id, i.floor_id, i.classroom_id,
            i.status, i.priority, i.category, i.ai_predicted_category, i.location_type,
            i.location_description, i.description, i.is_safety_hazard, i.makes_room_unusable,
            i.created_at,
+           i.spam_status, i.spam_score::float8 AS spam_score, i.spam_reasons,
            COALESCE(
              a.deadline,
              i.created_at + CASE i.priority
@@ -423,6 +455,15 @@ export async function listIssuesEDF(params: {
     assignedStaffName: r.assigned_staff_name,
     assignmentId: r.assignment_id,
     assignmentStatus: r.assignment_status,
+    ...(params.role === 'ADMIN'
+      ? {
+          spamStatus: r.spam_status,
+          spamScore: r.spam_score,
+          spamReasons: r.spam_reasons,
+        }
+      : r.spam_status === 'QUARANTINED'
+      ? { displayStatus: 'Under review' }
+      : {}),
   }));
 }
 

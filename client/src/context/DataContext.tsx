@@ -99,6 +99,13 @@ interface DataContextValue {
     description: string;
     images: string[];
   }) => Promise<CreateIssueResult>;
+  reviewSpamIssue: (
+    issueId: string,
+    verdict: 'NOT_SPAM' | 'SPAM',
+    reviewerName: string
+  ) => Promise<void>;
+  appealSpamIssue: (issueId: string, reason?: string) => Promise<void>;
+  toggleUserReportingBlock: (userId: string, block: boolean) => Promise<void>;
   assignStaffToIssue: (
     issueId: string,
     staffId: string,
@@ -726,6 +733,144 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
+  const reviewSpamIssue: DataContextValue['reviewSpamIssue'] = async (
+    issueId,
+    verdict,
+    reviewerName
+  ) => {
+    const target = issues.find((i) => i.id === issueId);
+    if (!target) return;
+    if (getAuthToken()) {
+      await api.reviewSpamIssue(issueId, verdict);
+    }
+    const now = new Date().toISOString();
+
+    if (verdict === 'NOT_SPAM') {
+      const wasRejected = target.status === 'REJECTED';
+      setIssues((prev) =>
+        prev.map((i) =>
+          i.id === issueId
+            ? {
+                ...i,
+                spamStatus: 'CLEAN',
+                status: wasRejected ? 'PENDING' : i.status,
+                resolutionNotes: wasRejected ? undefined : i.resolutionNotes,
+                updatedAt: now,
+                history: wasRejected
+                  ? [
+                      ...i.history,
+                      {
+                        id: `h-${Date.now()}`,
+                        status: 'PENDING',
+                        changedBy: reviewerName,
+                        note: 'Appeal upheld — marked not spam',
+                        timestamp: now,
+                      },
+                    ]
+                  : i.history,
+              }
+            : i
+        )
+      );
+      if (wasRejected) {
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.id === target.reportedById
+              ? { ...u, spamStrikes: Math.max(0, (u.spamStrikes ?? 0) - 1) }
+              : u
+          )
+        );
+      }
+      return;
+    }
+
+    setIssues((prev) =>
+      prev.map((i) =>
+        i.id === issueId
+          ? {
+              ...i,
+              spamStatus: 'CONFIRMED_SPAM',
+              status: 'REJECTED',
+              resolutionNotes: 'Not a valid maintenance report',
+              updatedAt: now,
+              history: [
+                ...i.history,
+                {
+                  id: `h-${Date.now()}`,
+                  status: 'REJECTED',
+                  changedBy: reviewerName,
+                  note: 'Not a valid maintenance report',
+                  timestamp: now,
+                },
+              ],
+            }
+          : i
+      )
+    );
+
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== target.reportedById) return u;
+        const nextStrikes = (u.spamStrikes ?? 0) + 1;
+        const blockedUntil =
+          nextStrikes >= 3
+            ? new Date(Date.now() + 7 * 86400_000).toISOString()
+            : u.reportingBlockedUntil;
+        return { ...u, spamStrikes: nextStrikes, reportingBlockedUntil: blockedUntil };
+      })
+    );
+  };
+
+  const appealSpamIssue: DataContextValue['appealSpamIssue'] = async (issueId, reason) => {
+    if (getAuthToken()) {
+      await api.appealSpamIssue(issueId, reason);
+    }
+    const now = new Date().toISOString();
+    setIssues((prev) =>
+      prev.map((i) =>
+        i.id === issueId
+          ? {
+              ...i,
+              spamStatus: 'FLAGGED',
+              appealed: true,
+              updatedAt: now,
+              history: [
+                ...i.history,
+                {
+                  id: `h-${Date.now()}`,
+                  status: 'REJECTED',
+                  changedBy: i.reportedByName,
+                  note: reason?.trim() ? `Appeal submitted: ${reason.trim()}` : 'Appeal submitted',
+                  timestamp: now,
+                },
+              ],
+            }
+          : i
+      )
+    );
+  };
+
+  const toggleUserReportingBlock: DataContextValue['toggleUserReportingBlock'] = async (
+    userId,
+    block
+  ) => {
+    const blockedUntil = block ? new Date(Date.now() + 7 * 86400_000).toISOString() : null;
+    if (getAuthToken()) {
+      await api.setUserReportingBlock(userId, blockedUntil, !block);
+    }
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              reportingBlockedUntil: blockedUntil,
+              ...(block ? {} : { spamStrikes: 0 }),
+            }
+          : u
+      )
+    );
+  };
+
   const createIssue: DataContextValue['createIssue'] = async (input) => {
     if (!getAuthToken()) {
       return { ok: false, error: 'Authentication required. Please sign in.' };
@@ -992,6 +1137,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addBuilding,
         addFloor,
         createIssue,
+        reviewSpamIssue,
+        appealSpamIssue,
+        toggleUserReportingBlock,
         assignStaffToIssue,
         updateIssueStatus,
         toggleUserActive,

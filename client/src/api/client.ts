@@ -166,6 +166,14 @@ export const api = {
     }),
 
   // Maintenance Issues
+  checkPhoto: (formData: FormData) =>
+    request<{ containsHumanOrFace: boolean; reason?: string; checkedBy: 'gemini' | 'skipped' }>(
+      '/api/issues/check-photo',
+      {
+        method: 'POST',
+        body: formData,
+      }
+    ),
   classifyIssue: (formData: FormData) =>
     request<Record<string, unknown>>('/api/issues/classify', {
       method: 'POST',
@@ -250,4 +258,24 @@ export const api = {
     request<{ message: string }>(`/api/notifications/${id}/read`, { method: 'PATCH' }),
   markAllNotificationsRead: () =>
     request<{ message: string }>('/api/notifications/read-all', { method: 'PATCH' }),
+
+  // Spam Review & Registration Guards
+  getRegisterToken: () => request<{ formToken: string }>('/api/auth/register-token'),
+  getSpamQueue: () => request<{ queue: unknown[] }>('/api/admin/spam-queue'),
+  getSpamStats: () => request<Record<string, unknown>>('/api/admin/spam/stats'),
+  reviewSpamIssue: (issueId: string, verdict: 'NOT_SPAM' | 'SPAM', note?: string) =>
+    request<{ issue: unknown }>(`/api/issues/${issueId}/spam-review`, {
+      method: 'PATCH',
+      body: JSON.stringify({ verdict, note }),
+    }),
+  appealSpamIssue: (issueId: string, reason?: string) =>
+    request<{ issue: unknown }>(`/api/issues/${issueId}/appeal`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  setUserReportingBlock: (userId: string, blockedUntil: string | null, resetStrikes?: boolean) =>
+    request<{ user: unknown }>(`/api/users/${userId}/reporting-block`, {
+      method: 'PATCH',
+      body: JSON.stringify({ blockedUntil, resetStrikes }),
+    }),
 };

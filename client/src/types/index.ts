@@ -18,6 +18,8 @@ export interface DepartmentInfo {
   hodUsername: string;
 }
 
+export type SpamStatus = 'CLEAN' | 'FLAGGED' | 'QUARANTINED' | 'CONFIRMED_SPAM';
+
 export interface User {
   id: string;
   fullName: string;
@@ -30,6 +32,8 @@ export interface User {
   phone?: string;
   isActive: boolean;
   avatarInitials: string;
+  spamStrikes?: number;
+  reportingBlockedUntil?: string | null;
   createdAt: string;
 }
 
@@ -100,6 +104,7 @@ export interface Booking {
   endTime: string;     // HH:mm
   status: BookingStatus;
   rejectionReason?: string;
+  hoardingFlag?: boolean;
   createdAt: string;
 }
 
@@ -190,6 +195,10 @@ export interface MaintenanceIssue {
   images: string[];
   repairImages: string[];
   history: IssueStatusHistoryItem[];
+  spamScore?: number;
+  spamStatus?: SpamStatus;
+  spamReasons?: Record<string, number>;
+  appealed?: boolean;
   createdAt: string;
   updatedAt: string;
 }

@@ -8,6 +8,7 @@ import { prisma } from '../config/db';
 import { authenticateJWT, authorizeRoles } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { AppError, UnprocessableError } from '../utils/errors';
+import { setUserReportingBlock } from '../services/spam/spamReview.service';
 import { param } from '../utils/params';
 
 const router = Router();
@@ -518,6 +519,29 @@ router.patch(
         data: { isAvailable: req.body.isAvailable },
       });
       res.json({ staff: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.patch(
+  '/users/:id/reporting-block',
+  authorizeRoles('ADMIN'),
+  validateBody(
+    z.object({
+      blockedUntil: z.string().datetime().nullable(),
+      resetStrikes: z.boolean().optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const user = await setUserReportingBlock({
+        userId: param(req.params.id),
+        blockedUntil: req.body.blockedUntil ? new Date(req.body.blockedUntil) : null,
+        resetStrikes: req.body.resetStrikes,
+      });
+      res.json({ user });
     } catch (err) {
       next(err);
     }

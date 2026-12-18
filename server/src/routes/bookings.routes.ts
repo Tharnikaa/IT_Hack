@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { BookingStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../config/db';
+import { SPAM } from '../config/spam';
 import { authenticateJWT, authorizeRoles, isApproverRole, isCampusAdmin } from '../middleware/auth';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate';
 import {
@@ -82,7 +83,36 @@ router.get('/', validateQuery(listBookingsQuerySchema), async (req, res, next) =
       take: 100,
     });
 
-    res.json({ bookings: bookings.map(formatBooking) });
+    const formatted = bookings.map(formatBooking);
+
+    if (isAdmin) {
+      const pending = formatted.filter((b) => b.status === 'PENDING_APPROVAL');
+      const hoardingIds = new Set<string>();
+      for (const b of pending) {
+        const overlappingRooms = new Set(
+          pending
+            .filter(
+              (other) =>
+                other.userId === b.userId &&
+                other.bookingDate === b.bookingDate &&
+                other.startTime < b.endTime &&
+                other.endTime > b.startTime
+            )
+            .map((other) => other.classroomId)
+        );
+        if (overlappingRooms.size >= SPAM.booking.hoardingThreshold) {
+          hoardingIds.add(b.id);
+        }
+      }
+      res.json({
+        bookings: formatted.map((b) =>
+          hoardingIds.has(b.id) ? { ...b, hoardingFlag: true } : b
+        ),
+      });
+      return;
+    }
+
+    res.json({ bookings: formatted });
   } catch (err) {
     next(err);
   }

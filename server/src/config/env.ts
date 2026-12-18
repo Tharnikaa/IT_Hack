@@ -27,4 +27,5 @@ export const env = {
   uploadDir: path.resolve(__dirname, '../../', process.env.UPLOAD_DIR ?? './uploads'),
   maxFileSizeBytes: Number(process.env.MAX_FILE_SIZE_MB ?? 5) * 1024 * 1024,
   maxFilesPerRequest: Number(process.env.MAX_FILES_PER_REQUEST ?? 5),
+  spamMode: (process.env.SPAM_MODE ?? 'FULL') as 'OFF' | 'SHADOW' | 'FLAG_ONLY' | 'FULL',
 };
