@@ -302,6 +302,7 @@ async function main() {
     { name: 'WiFi', icon: 'wifi' },
     { name: 'Computers', icon: 'laptop' },
     { name: 'Whiteboard', icon: 'square' },
+    { name: 'Black Board', icon: 'square' },
     { name: 'Audio System', icon: 'volume-2' },
   ];
 
@@ -320,10 +321,19 @@ async function main() {
   if (!alhc) {
     alhc = await prisma.building.create({
       data: {
-        name: 'Academic Lecture Hall Complex',
+        name: 'Abdul Kalam Lecture Complex',
         code: 'ALHC',
-        blockName: 'Central Campus',
-        description: 'Primary lecture hall complex with smart classrooms and auditoriums.',
+        blockName: 'MIT Main Academic Zone',
+        description: '4-floor lecture hall complex with 28 smart classrooms (80 seats each).',
+      },
+    });
+  } else {
+    alhc = await prisma.building.update({
+      where: { id: alhc.id },
+      data: {
+        name: 'Abdul Kalam Lecture Complex',
+        blockName: 'MIT Main Academic Zone',
+        description: '4-floor lecture hall complex with 28 smart classrooms (80 seats each).',
       },
     });
   }
@@ -405,16 +415,6 @@ async function main() {
     3: alhc3.id,
   };
 
-  const alhcSpecials: Record<string, Partial<SeedRoomDef>> = {
-    'ALHC-001': { cap: 120, type: RoomType.AUDITORIUM, facs: ['Projector', 'Smart Board', 'AC', 'WiFi', 'Audio System'] },
-    'ALHC-002': { cap: 80, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
-    'ALHC-003': { cap: 60, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
-    'ALHC-004': { cap: 40, type: RoomType.SEMINAR_ROOM, facs: ['Smart Board', 'AC', 'WiFi'] },
-    'ALHC-101': { cap: 90, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Audio System'] },
-    'ALHC-102': { cap: 60, type: RoomType.LECTURE_HALL, facs: ['Projector', 'AC', 'WiFi', 'Whiteboard'] },
-    'ALHC-103': { cap: 50, type: RoomType.SEMINAR_ROOM, facs: ['Smart Board', 'WiFi', 'Whiteboard'] },
-  };
-
   const alhcLayoutCoords = [
     { x: 80, y: 64, w: 240, h: 145 },
     { x: 360, y: 64, w: 240, h: 145 },
@@ -430,18 +430,17 @@ async function main() {
       const num = `${floorNum}0${idx}`;
       const code = `ALHC-${num}`;
       const coords = alhcLayoutCoords[idx - 1];
-      const special = alhcSpecials[code] || {};
       return {
         code,
         num,
         floorId: alhcFloorMap[floorNum],
-        cap: special.cap ?? 80,
-        type: special.type ?? RoomType.LECTURE_HALL,
+        cap: 80,
+        type: RoomType.LECTURE_HALL,
         x: coords.x,
         y: coords.y,
         w: coords.w,
         h: coords.h,
-        facs: special.facs ?? ['Smart Board', 'Whiteboard', 'AC', 'WiFi'],
+        facs: ['Smart Board', 'Black Board'],
         isSharedComplex: true,
       };
     })
@@ -507,17 +506,32 @@ async function main() {
           },
         });
       }
-    } else if (
-      room.isSharedComplex !== (r.isSharedComplex ?? false) ||
-      room.departmentCode !== (r.departmentCode ?? null)
-    ) {
+    } else {
       room = await prisma.classroom.update({
         where: { id: room.id },
         data: {
-          isSharedComplex: r.isSharedComplex ?? false,
+          floorId: r.floorId,
           departmentCode: r.departmentCode ?? null,
+          isSharedComplex: r.isSharedComplex ?? false,
+          seatingCapacity: r.cap,
+          roomType: r.type,
+          mapX: r.x,
+          mapY: r.y,
+          mapWidth: r.w,
+          mapHeight: r.h,
         },
       });
+      await prisma.classroomFacility.deleteMany({ where: { classroomId: room.id } });
+      for (const fName of r.facs) {
+        await prisma.classroomFacility.create({
+          data: {
+            classroomId: room.id,
+            facilityId: facilities[fName],
+            quantity: fName === 'Computers' ? r.cap : 1,
+            isOperational: true,
+          },
+        });
+      }
     }
     classrooms[r.code] = { id: room.id, floorId: room.floorId };
   }

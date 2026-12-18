@@ -288,6 +288,15 @@ export const AdminDashboardPage: React.FC = () => {
                   <div className="text-body-sm text-light-on-surface dark:text-dark-on-surface truncate mt-1">
                     {iss.locationDescription}
                   </div>
+                  <div className="text-[11px] text-secondary-text truncate mt-0.5">
+                    {iss.assignedStaffName ? (
+                      <span className="text-accent-teal font-medium">
+                        Routed to {iss.assignedStaffName}
+                      </span>
+                    ) : (
+                      <span className="italic">Unassigned</span>
+                    )}
+                  </div>
                 </div>
                 <IssueStatusBadge status={iss.status} />
               </div>

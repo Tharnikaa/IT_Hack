@@ -111,6 +111,18 @@ export const StudentDashboardPage: React.FC = () => {
                   </div>
                   <div className="font-medium mt-1">{iss.locationDescription}</div>
                   <div className="text-body-sm text-secondary-text">{iss.description}</div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[12px] text-secondary-text">
+                    {iss.assignedStaffName ? (
+                      <span className="text-accent-teal font-medium">
+                        Assigned to: {iss.assignedStaffName}
+                      </span>
+                    ) : (
+                      <span className="italic">Pending staff assignment</span>
+                    )}
+                    {iss.routedToHodName && (
+                      <span>• HOD: {iss.routedToHodName}</span>
+                    )}
+                  </div>
                 </div>
                 <IssueStatusBadge status={iss.status} />
               </div>
@@ -852,6 +864,18 @@ export const MyReportedIssuesPage: React.FC = () => {
                   </div>
                   <div className="font-medium mt-1">{iss.locationDescription}</div>
                   <div className="text-body-sm text-secondary-text">{iss.description}</div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[12px] text-secondary-text">
+                    {iss.assignedStaffName ? (
+                      <span className="text-accent-teal font-medium">
+                        Assigned to: {iss.assignedStaffName}
+                      </span>
+                    ) : (
+                      <span className="italic">Pending staff assignment</span>
+                    )}
+                    {iss.routedToHodName && (
+                      <span>• HOD: {iss.routedToHodName}</span>
+                    )}
+                  </div>
                   {iss.spamStatus === 'CONFIRMED_SPAM' && iss.status === 'REJECTED' && (
                     <div className="mt-1.5 flex items-center gap-2 text-[12px] text-occupied">
                       <span>Rejected: {iss.resolutionNotes || 'Not a valid maintenance report'}</span>

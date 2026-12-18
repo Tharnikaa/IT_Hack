@@ -494,8 +494,14 @@ export async function listIssuesEDF(params: {
     JOIN buildings b ON b.id = i.building_id
     LEFT JOIN classrooms c ON c.id = i.classroom_id
     JOIN users u ON u.id = i.reported_by
-    LEFT JOIN staff_assignments a
-      ON a.issue_id = i.id AND a.assignment_status IN ('ASSIGNED', 'ACCEPTED', 'ON_HOLD')
+    LEFT JOIN LATERAL (
+      SELECT sa.id, sa.staff_id, sa.assignment_status
+      FROM staff_assignments sa
+      WHERE sa.issue_id = i.id
+        AND sa.assignment_status IN ('ASSIGNED', 'ACCEPTED', 'ON_HOLD', 'COMPLETED')
+      ORDER BY sa.assigned_at DESC
+      LIMIT 1
+    ) a ON true
     LEFT JOIN maintenance_staff ms ON ms.id = a.staff_id
     LEFT JOIN users su ON su.id = ms.user_id
     ${whereClause}

@@ -249,4 +249,62 @@ describe('Campus360 client', () => {
     const today = getTodayDateStr();
     expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
+
+  it('loads staff profile and displays assigned tasks for MAINTENANCE_STAFF on /staff', async () => {
+    const staffUser = {
+      id: 'u-staff-1',
+      fullName: 'Rajeshwari Devi',
+      email: 'rajeshwari@mitindia.edu',
+      role: 'MAINTENANCE_STAFF',
+      isActive: true,
+      avatarInitials: 'RD',
+      createdAt: new Date().toISOString(),
+    };
+    localStorage.setItem('campus360_token', 'fake-jwt');
+    localStorage.setItem('campus360_auth_user', JSON.stringify(staffUser));
+    mockApi.me.mockResolvedValue({ user: staffUser });
+    mockApi.getStaff.mockResolvedValue({
+      staff: [
+        {
+          id: 'st-1',
+          userId: 'u-staff-1',
+          fullName: 'Rajeshwari Devi',
+          email: 'rajeshwari@mitindia.edu',
+          specializations: ['ELECTRICAL'],
+          isAvailable: true,
+          maxActiveTasks: 5,
+          activeTasks: 1,
+        },
+      ],
+    });
+    mockApi.getIssues.mockResolvedValue({
+      issues: [
+        {
+          id: 'iss-1',
+          complaintId: 'CMP-2026-0101',
+          reportedBy: 'u-stu-1',
+          buildingId: 'b-alhc',
+          classroomId: 'room-1',
+          locationType: 'CLASSROOM',
+          locationDescription: 'ALHC-101',
+          category: 'ELECTRICAL',
+          priority: 'HIGH',
+          status: 'ASSIGNED',
+          assignedStaffId: 'st-1',
+          assignedStaffName: 'Rajeshwari Devi',
+          description: 'Projector power socket not working',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    window.history.pushState({}, '', '/staff');
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('CMP-2026-0101')).toBeTruthy();
+    });
+    expect(mockApi.getStaff).toHaveBeenCalled();
+    expect(screen.getByText('Projector power socket not working')).toBeTruthy();
+  });
 });

@@ -396,9 +396,10 @@ router.patch('/users/:id/role', authorizeRoles('ADMIN'), validateBody(updateRole
   }
 });
 
-router.get('/staff', authorizeRoles('ADMIN', 'DEAN', 'HOD'), async (_req, res, next) => {
+router.get('/staff', authorizeRoles('ADMIN', 'DEAN', 'HOD', 'MAINTENANCE_STAFF'), async (req, res, next) => {
   try {
     const staffList = await prisma.maintenanceStaff.findMany({
+      where: req.user!.role === 'MAINTENANCE_STAFF' ? { userId: req.user!.id } : undefined,
       include: {
         user: {
           select: { id: true, fullName: true, email: true, phone: true, isActive: true },

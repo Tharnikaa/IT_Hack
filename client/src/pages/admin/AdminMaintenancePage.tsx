@@ -257,7 +257,15 @@ export const AdminMaintenancePage: React.FC = () => {
                 </td>
                 <td className="py-3 px-4">
                   {iss.assignedStaffName ? (
-                    <span className="font-medium">{iss.assignedStaffName}</span>
+                    <div>
+                      <div className="font-medium text-light-on-surface dark:text-dark-on-surface">
+                        {iss.assignedStaffName}
+                      </div>
+                      <div className="text-[11px] text-accent-teal">
+                        {staff.find((s) => s.id === iss.assignedStaffId)?.specialty.replace(/_/g, ' ') ||
+                          'Assigned Technician'}
+                      </div>
+                    </div>
                   ) : (
                     <span className="text-secondary-text italic">Unassigned</span>
                   )}
@@ -329,6 +337,38 @@ export const AdminMaintenancePage: React.FC = () => {
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Routing & Assignment Summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-DEFAULT bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline dark:border-dark-outline text-body-sm">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-secondary-text font-semibold">
+                  Department Routing
+                </div>
+                <div className="font-medium mt-0.5">
+                  {activeIssue.routedToHodName ||
+                    (activeIssue.reporterDepartmentCode
+                      ? `${activeIssue.reporterDepartmentCode} Department HOD`
+                      : 'Campus Admin')}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-secondary-text font-semibold">
+                  Assigned Staff
+                </div>
+                <div className="font-medium mt-0.5">
+                  {activeIssue.assignedStaffName ? (
+                    <span className="text-accent-teal">
+                      {activeIssue.assignedStaffName}
+                      {staff.find((s) => s.id === activeIssue.assignedStaffId)?.specialty
+                        ? ` (${staff.find((s) => s.id === activeIssue.assignedStaffId)?.specialty.replace(/_/g, ' ')})`
+                        : ''}
+                    </span>
+                  ) : (
+                    <span className="text-secondary-text italic">Unassigned</span>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* Assign Staff */}

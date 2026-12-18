@@ -18,7 +18,7 @@ export const StaffDashboardPage: React.FC = () => {
   const { issues, staff } = useData();
 
   const staffProfile = staff.find((s) => s.userId === user?.id) || staff[0];
-  const myTasks = issues.filter((i) => isTaskForStaff(i, staffProfile));
+  const myTasks = staffProfile ? issues.filter((i) => isTaskForStaff(i, staffProfile)) : issues;
   const active = myTasks.filter((i) => i.status !== 'RESOLVED' && i.status !== 'CLOSED');
   const completed = myTasks.filter((i) => i.status === 'RESOLVED' || i.status === 'CLOSED');
 
@@ -28,7 +28,8 @@ export const StaffDashboardPage: React.FC = () => {
         <div>
           <h1 className="text-headline-lg font-semibold">Maintenance Staff Dashboard</h1>
           <p className="text-body-sm text-secondary-text mt-0.5">
-            {staffProfile?.fullName} • {staffProfile?.specialty}
+            {staffProfile?.fullName || user?.fullName || 'Maintenance Staff'} •{' '}
+            {(staffProfile?.specialty || 'General').replace(/_/g, ' ')}
           </p>
         </div>
         <Link
@@ -99,8 +100,7 @@ export const StaffTasksPage: React.FC<{ completedOnly?: boolean }> = ({
   const { issues, staff, updateIssueStatus } = useData();
 
   const staffProfile = staff.find((s) => s.userId === user?.id) || staff[0];
-  const myTasks = issues
-    .filter((i) => isTaskForStaff(i, staffProfile))
+  const myTasks = (staffProfile ? issues.filter((i) => isTaskForStaff(i, staffProfile)) : issues)
     .filter((i) =>
       completedOnly
         ? i.status === 'RESOLVED' || i.status === 'CLOSED'

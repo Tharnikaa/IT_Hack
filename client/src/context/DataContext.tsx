@@ -261,6 +261,8 @@ function mapApiIssue(i: Record<string, unknown>, fallbackUser?: User | null): Ma
     status: (i.status as IssueStatus) || 'PENDING',
     assignedStaffId: i.assignedStaffId ? String(i.assignedStaffId) : undefined,
     assignedStaffName: i.assignedStaffName ? String(i.assignedStaffName) : undefined,
+    routedToHodId: i.routedToHodId ? String(i.routedToHodId) : undefined,
+    routedToHodName: i.routedToHodName ? String(i.routedToHodName) : undefined,
     description: String(i.description || ''),
     images: [],
     repairImages: [],
@@ -412,7 +414,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }),
         ];
 
-        if (user.role === 'DEAN' || user.role === 'HOD') {
+        if (user.role === 'DEAN' || user.role === 'HOD' || user.role === 'MAINTENANCE_STAFF') {
           requests.push(
             api.getStaff().then((res) => {
               if (cancelled) return;
@@ -438,7 +440,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 avgResolutionHours: 4,
               }));
               setStaff(mapped);
-            }),
+            })
+          );
+        }
+
+        if (user.role === 'DEAN' || user.role === 'HOD') {
+          requests.push(
             api.getUsers().then((res) => {
               if (cancelled) return;
               const rawUsers = res.users as Array<Record<string, unknown>>;
@@ -902,6 +909,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = await api.createIssue(fd);
       const created = mapApiIssue(res.issue as Record<string, unknown>, user);
       setIssues((prev) => [created, ...prev]);
+
+      if (created.assignedStaffId) {
+        setStaff((prev) =>
+          prev.map((s) =>
+            s.id === created.assignedStaffId ? { ...s, activeTasks: s.activeTasks + 1 } : s
+          )
+        );
+      }
 
       if (input.makesRoomUnusable && input.classroomId) {
         setClassrooms((prev) =>
