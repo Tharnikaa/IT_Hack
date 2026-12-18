@@ -80,7 +80,14 @@ export const AdminBookingsPage: React.FC = () => {
                   </td>
                   <td className="py-3 px-4">{b.expectedAttendees}</td>
                   <td className="py-3 px-4">
-                    <BookingStatusBadge status={b.status} />
+                    <div className="flex items-center gap-1.5">
+                      <BookingStatusBadge status={b.status} />
+                      {b.hoardingFlag && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-reserved-tint text-reserved">
+                          Possible hoarding
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="inline-flex items-center gap-1.5">

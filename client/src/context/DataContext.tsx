@@ -28,6 +28,7 @@ import {
   MIT_DEPARTMENTS,
   TODAY,
 } from '../data/mockData';
+import { evaluateClientIssueSpam } from '../utils/spamDetector';
 
 interface DataContextValue {
   buildings: Building[];
@@ -68,7 +69,10 @@ interface DataContextValue {
     makesRoomUnusable: boolean;
     description: string;
     images: string[];
-  }) => MaintenanceIssue;
+  }) => { ok: boolean; error?: string; issue?: MaintenanceIssue };
+  reviewSpamIssue: (issueId: string, verdict: 'NOT_SPAM' | 'SPAM', reviewerName: string) => void;
+  appealSpamIssue: (issueId: string, reason?: string) => void;
+  toggleUserReportingBlock: (userId: string, block: boolean) => void;
   assignStaffToIssue: (issueId: string, staffId: string, assignedBy: string) => void;
   updateIssueStatus: (issueId: string, status: IssueStatus, changedBy: string, note: string, repairImages?: string[]) => void;
 
@@ -187,12 +191,49 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    if (input.userRole === 'STUDENT') {
+      const dayAgo = Date.now() - 86400_000;
+      const pendingCount = bookings.filter(
+        (b) => b.userId === input.userId && b.status === 'PENDING_APPROVAL'
+      ).length;
+      if (pendingCount >= 3) {
+        return {
+          ok: false,
+          error: 'You already have 3 pending booking requests. Please wait for approval before submitting more.',
+        };
+      }
+      const dailyCount = bookings.filter(
+        (b) => b.userId === input.userId && new Date(b.createdAt).getTime() > dayAgo
+      ).length;
+      if (dailyCount >= 10) {
+        return {
+          ok: false,
+          error: 'Daily booking request limit (10/24h) reached.',
+        };
+      }
+    }
+
     const autoApprove =
       input.userRole === 'DEAN' || input.userRole === 'HOD' || input.userRole === 'FACULTY';
+    const overlappingRooms = new Set(
+      bookings
+        .filter(
+          (b) =>
+            b.userId === input.userId &&
+            b.status === 'PENDING_APPROVAL' &&
+            b.bookingDate === input.bookingDate &&
+            timesOverlap(b.startTime, b.endTime, input.startTime, input.endTime)
+        )
+        .map((b) => b.classroomId)
+    );
+    if (!autoApprove) overlappingRooms.add(input.classroomId);
+    const hoardingFlag = !autoApprove && overlappingRooms.size >= 3;
+
     const newBooking: Booking = {
       ...input,
       id: `bk-${Date.now()}`,
       status: autoApprove ? 'CONFIRMED' : 'PENDING_APPROVAL',
+      hoardingFlag,
       createdAt: new Date().toISOString(),
     };
     setBookings((prev) => [newBooking, ...prev]);
@@ -258,6 +299,28 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const createIssue: DataContextValue['createIssue'] = (input) => {
+    const reporter: User = users.find((u) => u.id === input.reportedById) ?? {
+      id: input.reportedById,
+      fullName: input.reportedByName,
+      email: '',
+      role: input.reporterRole ?? 'STUDENT',
+      isActive: true,
+      avatarInitials: input.reportedByName.slice(0, 2).toUpperCase(),
+      createdAt: new Date().toISOString(),
+    };
+
+    const spam = evaluateClientIssueSpam({
+      user: reporter,
+      description: input.description,
+      isSafetyHazard: input.isSafetyHazard,
+      images: input.images,
+      existingIssues: issues,
+    });
+
+    if (spam.blockedError) {
+      return { ok: false, error: spam.blockedError };
+    }
+
     const priority: IssuePriority = input.isSafetyHazard
       ? 'CRITICAL'
       : input.makesRoomUnusable
@@ -300,6 +363,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       description: input.description,
       images: input.images,
       repairImages: [],
+      spamScore: spam.spamScore,
+      spamStatus: spam.spamStatus,
+      spamReasons: spam.spamReasons,
       history: [
         {
           id: `h-${Date.now()}`,
@@ -317,7 +383,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setIssues((prev) => [newIssue, ...prev]);
 
-    if (input.makesRoomUnusable && input.classroomId) {
+    if (input.makesRoomUnusable && input.classroomId && spam.spamStatus !== 'QUARANTINED') {
       setClassrooms((prev) =>
         prev.map((c) =>
           c.id === input.classroomId
@@ -327,15 +393,140 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
     }
 
-    pushNotification({
-      title: `${deptCode} Dept Issue: ${complaintId}`,
-      message: `Routed to ${routedToHodName || 'HOD'} • ${input.locationDescription}`,
-      type: priority === 'CRITICAL' ? 'ALERT' : 'MAINTENANCE',
-      departmentCode: deptCode,
-      link: '/admin/maintenance',
-    });
+    if (spam.spamStatus !== 'QUARANTINED') {
+      pushNotification({
+        title: `${deptCode} Dept Issue: ${complaintId}`,
+        message: `Routed to ${routedToHodName || 'HOD'} • ${input.locationDescription}`,
+        type: priority === 'CRITICAL' ? 'ALERT' : 'MAINTENANCE',
+        departmentCode: deptCode,
+        link: '/admin/maintenance',
+      });
+    }
 
-    return newIssue;
+    return { ok: true, issue: newIssue };
+  };
+
+  const reviewSpamIssue: DataContextValue['reviewSpamIssue'] = (issueId, verdict, reviewerName) => {
+    const target = issues.find((i) => i.id === issueId);
+    if (!target) return;
+    const now = new Date().toISOString();
+
+    if (verdict === 'NOT_SPAM') {
+      const wasRejected = target.status === 'REJECTED';
+      setIssues((prev) =>
+        prev.map((i) =>
+          i.id === issueId
+            ? {
+                ...i,
+                spamStatus: 'CLEAN',
+                status: wasRejected ? 'PENDING' : i.status,
+                resolutionNotes: wasRejected ? undefined : i.resolutionNotes,
+                updatedAt: now,
+                history: wasRejected
+                  ? [
+                      ...i.history,
+                      {
+                        id: `h-${Date.now()}`,
+                        status: 'PENDING',
+                        changedBy: reviewerName,
+                        note: 'Appeal upheld — marked not spam',
+                        timestamp: now,
+                      },
+                    ]
+                  : i.history,
+              }
+            : i
+        )
+      );
+      if (wasRejected) {
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.id === target.reportedById
+              ? { ...u, spamStrikes: Math.max(0, (u.spamStrikes ?? 0) - 1) }
+              : u
+          )
+        );
+      }
+      return;
+    }
+
+    setIssues((prev) =>
+      prev.map((i) =>
+        i.id === issueId
+          ? {
+              ...i,
+              spamStatus: 'CONFIRMED_SPAM',
+              status: 'REJECTED',
+              resolutionNotes: 'Not a valid maintenance report',
+              updatedAt: now,
+              history: [
+                ...i.history,
+                {
+                  id: `h-${Date.now()}`,
+                  status: 'REJECTED',
+                  changedBy: reviewerName,
+                  note: 'Not a valid maintenance report',
+                  timestamp: now,
+                },
+              ],
+            }
+          : i
+      )
+    );
+
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== target.reportedById) return u;
+        const nextStrikes = (u.spamStrikes ?? 0) + 1;
+        const blockedUntil =
+          nextStrikes >= 3
+            ? new Date(Date.now() + 7 * 86400_000).toISOString()
+            : u.reportingBlockedUntil;
+        return { ...u, spamStrikes: nextStrikes, reportingBlockedUntil: blockedUntil };
+      })
+    );
+  };
+
+  const appealSpamIssue: DataContextValue['appealSpamIssue'] = (issueId, reason) => {
+    const now = new Date().toISOString();
+    setIssues((prev) =>
+      prev.map((i) =>
+        i.id === issueId
+          ? {
+              ...i,
+              spamStatus: 'FLAGGED',
+              appealed: true,
+              updatedAt: now,
+              history: [
+                ...i.history,
+                {
+                  id: `h-${Date.now()}`,
+                  status: 'REJECTED',
+                  changedBy: i.reportedByName,
+                  note: reason?.trim() ? `Appeal submitted: ${reason.trim()}` : 'Appeal submitted',
+                  timestamp: now,
+                },
+              ],
+            }
+          : i
+      )
+    );
+  };
+
+  const toggleUserReportingBlock: DataContextValue['toggleUserReportingBlock'] = (userId, block) => {
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              reportingBlockedUntil: block
+                ? new Date(Date.now() + 7 * 86400_000).toISOString()
+                : null,
+              ...(block ? {} : { spamStrikes: 0 }),
+            }
+          : u
+      )
+    );
   };
 
   const assignStaffToIssue = (issueId: string, staffId: string, assignedBy: string) => {
@@ -473,6 +664,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addBuilding,
         addFloor,
         createIssue,
+        reviewSpamIssue,
+        appealSpamIssue,
+        toggleUserReportingBlock,
         assignStaffToIssue,
         updateIssueStatus,
         toggleUserActive,

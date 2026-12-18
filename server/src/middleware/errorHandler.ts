@@ -5,6 +5,14 @@ import { AppError } from '../utils/errors';
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
   if (err instanceof AppError) {
+    if (
+      err.statusCode === 429 &&
+      err.details &&
+      typeof err.details === 'object' &&
+      'retryAfterSeconds' in err.details
+    ) {
+      res.setHeader('Retry-After', String((err.details as { retryAfterSeconds: number }).retryAfterSeconds));
+    }
     res.status(err.statusCode).json({
       error: err.message,
       code: err.code,

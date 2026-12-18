@@ -15,6 +15,12 @@ import {
   listIssuesEDF,
   updateIssueStatus,
 } from '../services/issue.service';
+import {
+  appealSpamRejection,
+  getSpamQueue,
+  getSpamStats,
+  reviewSpamIssue,
+} from '../services/spam/spamReview.service';
 import { AppError } from '../utils/errors';
 import { param } from '../utils/params';
 
@@ -143,6 +149,19 @@ router.get('/issues/track/:complaintId', async (req, res, next) => {
         id: issue.id,
         complaintId: issue.complaintId,
         status: issue.status,
+        ...(issue.spamStatus === 'QUARANTINED' && !isAdmin
+          ? { displayStatus: 'Under review' }
+          : {}),
+        ...(isAdmin
+          ? {
+              spamStatus: issue.spamStatus,
+              spamScore: issue.spamScore ? Number(issue.spamScore) : null,
+              spamReasons: issue.spamReasons,
+            }
+          : {}),
+        ...(isReporter && issue.spamStatus === 'CONFIRMED_SPAM' && issue.status === 'REJECTED'
+          ? { canAppeal: true }
+          : {}),
         priority: issue.priority,
         category: issue.category,
         locationType: issue.locationType,
@@ -422,5 +441,72 @@ router.patch('/assignments/:id/accept', authorizeRoles('MAINTENANCE_STAFF'), asy
     next(err);
   }
 });
+
+// 13. Admin Spam Review Queue & Stats
+router.get('/admin/spam-queue', authorizeRoles('ADMIN'), async (_req, res, next) => {
+  try {
+    const result = await getSpamQueue();
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/admin/spam/stats', authorizeRoles('ADMIN'), async (_req, res, next) => {
+  try {
+    const stats = await getSpamStats();
+    res.json(stats);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch(
+  '/issues/:id/spam-review',
+  authorizeRoles('ADMIN'),
+  validateBody(
+    z.object({
+      verdict: z.enum(['NOT_SPAM', 'SPAM']),
+      note: z.string().max(500).optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const updated = await reviewSpamIssue({
+        issueId: param(req.params.id),
+        adminId: req.user!.id,
+        verdict: req.body.verdict,
+        note: req.body.note,
+      });
+      res.json({ issue: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/issues/:id/appeal',
+  validateBody(z.object({ reason: z.string().max(500).optional() }).optional().default({})),
+  async (req, res, next) => {
+    try {
+      const updated = await appealSpamRejection({
+        issueId: param(req.params.id),
+        userId: req.user!.id,
+        reason: req.body?.reason,
+      });
+      res.json({
+        issue: {
+          id: updated.id,
+          complaintId: updated.complaintId,
+          status: updated.status,
+          displayStatus: 'Under review',
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

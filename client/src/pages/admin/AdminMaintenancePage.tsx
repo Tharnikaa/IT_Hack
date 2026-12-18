@@ -14,10 +14,11 @@ import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
 import { MIT_DEPARTMENTS } from '../../data/mockData';
 
 export const AdminMaintenancePage: React.FC = () => {
-  const { issues, staff, assignStaffToIssue, updateIssueStatus } = useData();
+  const { issues, staff, assignStaffToIssue, updateIssueStatus, reviewSpamIssue } = useData();
   const { user } = useAuth();
 
   const isHod = user?.role === 'HOD';
+  const [activeTab, setActiveTab] = useState<'QUEUE' | 'SPAM'>('QUEUE');
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<IssueStatus | 'ALL'>('ALL');
@@ -25,7 +26,17 @@ export const AdminMaintenancePage: React.FC = () => {
   const [selectedIssue, setSelectedIssue] = useState<MaintenanceIssue | null>(null);
   const [assignStaffId, setAssignStaffId] = useState(staff[0]?.id || '');
 
+  const spamQueue = issues
+    .filter((iss) => (isHod ? iss.reporterDepartmentCode === user?.departmentCode : true))
+    .filter((iss) => iss.spamStatus === 'QUARANTINED' || iss.spamStatus === 'FLAGGED')
+    .sort((a, b) => {
+      if (a.spamStatus === 'QUARANTINED' && b.spamStatus !== 'QUARANTINED') return -1;
+      if (a.spamStatus !== 'QUARANTINED' && b.spamStatus === 'QUARANTINED') return 1;
+      return (b.spamScore ?? 0) - (a.spamScore ?? 0);
+    });
+
   const filtered = issues
+    .filter((iss) => !iss.spamStatus || iss.spamStatus === 'CLEAN' || iss.spamStatus === 'FLAGGED')
     .filter((iss) => (isHod ? iss.reporterDepartmentCode === user?.departmentCode : true))
     .filter((iss) => (deptFilter === 'ALL' ? true : iss.reporterDepartmentCode === deptFilter))
     .filter((iss) => {
@@ -58,6 +69,104 @@ export const AdminMaintenancePage: React.FC = () => {
             : 'Campus-wide complaints across all 9 MIT departments with HOD routing visibility.'}
         </p>
       </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-2 border-b border-light-outline dark:border-dark-outline">
+        <button
+          type="button"
+          onClick={() => setActiveTab('QUEUE')}
+          className={`px-4 py-2 text-body-sm font-medium border-b-2 transition-colors ${
+            activeTab === 'QUEUE'
+              ? 'border-accent-teal text-accent-teal'
+              : 'border-transparent text-secondary-text hover:text-light-on-surface'
+          }`}
+        >
+          Maintenance Queue ({filtered.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('SPAM')}
+          className={`px-4 py-2 text-body-sm font-medium border-b-2 transition-colors inline-flex items-center gap-1.5 ${
+            activeTab === 'SPAM'
+              ? 'border-accent-teal text-accent-teal'
+              : 'border-transparent text-secondary-text hover:text-light-on-surface'
+          }`}
+        >
+          Spam Review
+          {spamQueue.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[11px] bg-reserved-tint text-reserved">
+              {spamQueue.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'SPAM' ? (
+        <div className="space-y-3">
+          {spamQueue.length === 0 ? (
+            <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-8 text-center text-body-sm text-secondary-text">
+              No flagged or quarantined reports awaiting review.
+            </div>
+          ) : (
+            spamQueue.map((iss) => (
+              <div
+                key={iss.id}
+                className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-mono-sm font-semibold text-primary-navy dark:text-dark-primary">
+                      {iss.complaintId}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                        iss.spamStatus === 'QUARANTINED'
+                          ? 'bg-occupied-tint text-occupied'
+                          : 'bg-reserved-tint text-reserved'
+                      }`}
+                    >
+                      {iss.spamStatus} ({((iss.spamScore ?? 0) * 100).toFixed(0)}%)
+                    </span>
+                    <span className="text-[12px] text-secondary-text">
+                      by {iss.reportedByName} ({iss.reporterDepartmentCode || 'MIT'})
+                    </span>
+                  </div>
+                  <div className="font-medium text-body-sm">{iss.description}</div>
+                  {iss.spamReasons && Object.keys(iss.spamReasons).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {Object.entries(iss.spamReasons).map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="px-2 py-0.5 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low text-[11px] font-mono text-secondary-text"
+                        >
+                          {k}: {v > 0 ? `+${v}` : v}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => reviewSpamIssue(iss.id, 'NOT_SPAM', user?.fullName || 'Admin')}
+                    className="px-3 py-1.5 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white text-[12px] font-medium"
+                  >
+                    Approve (Not Spam)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => reviewSpamIssue(iss.id, 'SPAM', user?.fullName || 'Admin')}
+                    className="px-3 py-1.5 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white text-[12px] font-medium"
+                  >
+                    Confirm Spam
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
@@ -154,7 +263,14 @@ export const AdminMaintenancePage: React.FC = () => {
                   )}
                 </td>
                 <td className="py-3 px-4">
-                  <IssueStatusBadge status={iss.status} />
+                  <div className="flex items-center gap-1.5">
+                    <IssueStatusBadge status={iss.status} />
+                    {iss.spamStatus === 'FLAGGED' && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-reserved-tint text-reserved">
+                        Possible spam
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className="py-3 px-4 text-right">
                   <button
@@ -173,6 +289,8 @@ export const AdminMaintenancePage: React.FC = () => {
           </tbody>
         </table>
       </div>
+        </>
+      )}
 
       {/* Complaint Details & Staff Allocation Modal */}
       {activeIssue && (

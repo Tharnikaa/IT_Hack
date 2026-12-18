@@ -106,6 +106,14 @@ enum NotificationType {
   ISSUE_REOPENED
   ISSUE_OVERDUE
   ISSUE_UNASSIGNED_ALERT
+  REPORTING_BLOCKED
+}
+
+enum SpamStatus {
+  CLEAN
+  FLAGGED
+  QUARANTINED
+  CONFIRMED_SPAM
 }
 
 enum NotificationRefType {
@@ -121,9 +129,12 @@ model User {
   role         UserRole @default(STUDENT)
   department   String?  @db.VarChar(120)
   phone        String?  @db.VarChar(40)
-  isActive     Boolean  @default(true) @map("is_active")
-  tokenVersion Int      @default(0) @map("token_version")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  isActive              Boolean   @default(true) @map("is_active")
+  tokenVersion          Int       @default(0) @map("token_version")
+  spamStrikes           Int       @default(0) @map("spam_strikes")
+  lastStrikeAt          DateTime? @map("last_strike_at") @db.Timestamptz
+  reportingBlockedUntil DateTime? @map("reporting_blocked_until") @db.Timestamptz
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   bookingsCreated   Booking[]            @relation("BookingUser")
@@ -282,6 +293,12 @@ model MaintenanceIssue {
   resolutionNotes     String?           @map("resolution_notes") @db.Text
   resolvedAt          DateTime?         @map("resolved_at") @db.Timestamptz
   closedAt            DateTime?         @map("closed_at") @db.Timestamptz
+  spamScore           Decimal?          @map("spam_score") @db.Decimal(4, 3)
+  spamStatus          SpamStatus        @default(CLEAN) @map("spam_status")
+  spamReasons         Json?             @map("spam_reasons") @db.JsonB
+  spamReviewedBy      String?           @map("spam_reviewed_by") @db.Uuid
+  spamReviewedAt      DateTime?         @map("spam_reviewed_at") @db.Timestamptz
+  textHash            String?           @map("text_hash") @db.Char(64)
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -303,6 +320,9 @@ model MaintenanceIssue {
   @@index([createdAt])
   @@index([classroomId])
   @@index([classroomId, category, createdAt])
+  @@index([reportedBy, createdAt])
+  @@index([reportedBy, textHash, createdAt])
+  @@index([spamStatus, createdAt])
   @@map("maintenance_issues")
 }
 
@@ -311,6 +331,7 @@ model IssueImage {
   issueId    String         @map("issue_id") @db.Uuid
   imageUrl   String         @map("image_url") @db.VarChar(500)
   imageType  IssueImageType @map("image_type")
+  phash      String?        @db.Char(16)
   uploadedBy String         @map("uploaded_by") @db.Uuid
   createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
@@ -393,4 +414,12 @@ model ComplaintCounter {
   lastValue Int @map("last_value")
 
   @@map("complaint_counters")
+}
+
+model SpamToken {
+  token  String @id @db.VarChar(120)
+  spamDf Int    @default(0) @map("spam_df")
+  hamDf  Int    @default(0) @map("ham_df")
+
+  @@map("spam_tokens")
 }

@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { DepartmentCode, UserRole } from '../../types';
 import { INITIAL_USERS, MIT_DEPARTMENTS } from '../../data/mockData';
+import { DISPOSABLE_DOMAINS } from '../../utils/spamDetector';
 
 const ROLE_HOME: Record<UserRole, string> = {
   DEAN: '/admin',
@@ -314,9 +315,22 @@ export const RegisterPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [departmentCode, setDepartmentCode] = useState<DepartmentCode>('IT');
   const [phone, setPhone] = useState('');
+  const [website, setWebsite] = useState('');
+  const [formLoadedAt] = useState(() => Date.now());
+  const [regError, setRegError] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setRegError('');
+    if (website.trim().length > 0 || Date.now() - formLoadedAt < 3000) {
+      setRegError('Registration could not be completed. Please wait a moment and try again.');
+      return;
+    }
+    const domain = email.toLowerCase().trim().split('@')[1] || '';
+    if (DISPOSABLE_DOMAINS.has(domain)) {
+      setRegError('Disposable email addresses are not permitted.');
+      return;
+    }
     register({ fullName, email, regNumber, departmentCode, phone });
     navigate('/student');
   };
@@ -336,6 +350,21 @@ export const RegisterPage: React.FC = () => {
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <input
+            type="text"
+            name="website"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+            tabIndex={-1}
+            autoComplete="off"
+            aria-hidden="true"
+            className="hidden"
+          />
+          {regError && (
+            <div className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint text-body-sm font-medium">
+              {regError}
+            </div>
+          )}
           <div>
             <label className="block text-label-lg font-medium mb-1">Full Name</label>
             <div className="relative">

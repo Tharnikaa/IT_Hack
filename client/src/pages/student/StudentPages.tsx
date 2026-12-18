@@ -136,6 +136,7 @@ export const ReportIssuePage: React.FC = () => {
   const [isSafetyHazard, setIsSafetyHazard] = useState(false);
   const [makesRoomUnusable, setMakesRoomUnusable] = useState(false);
   const [images, setImages] = useState<string[]>([]);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdComplaintId, setCreatedComplaintId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -227,6 +228,7 @@ export const ReportIssuePage: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    setSubmitError(null);
     const room = classrooms.find((c) => c.id === classroomId);
     const derivedBuildingId = locationType === 'CLASSROOM' && room ? room.buildingId : buildingId;
     const derivedFloorId = locationType === 'CLASSROOM' && room ? room.floorId : floors.find((f) => f.buildingId === buildingId)?.id;
@@ -235,7 +237,7 @@ export const ReportIssuePage: React.FC = () => {
         ? `${room.roomCode} — ${room.name}${locationDescription ? ` (${locationDescription})` : ''}`
         : locationDescription || 'General Campus Area';
 
-    const issue = createIssue({
+    const res = createIssue({
       reportedById: user.id,
       reportedByName: user.fullName,
       reporterRole: user.role,
@@ -251,7 +253,11 @@ export const ReportIssuePage: React.FC = () => {
       description,
       images,
     });
-    setCreatedComplaintId(`${issue.complaintId}|${issue.routedToHodName || ''}|${issue.reporterDepartmentCode || ''}`);
+    if (!res.ok || !res.issue) {
+      setSubmitError(res.error || 'Could not submit report.');
+      return;
+    }
+    setCreatedComplaintId(`${res.issue.complaintId}|${res.issue.routedToHodName || ''}|${res.issue.reporterDepartmentCode || ''}`);
   };
 
   if (createdComplaintId) {
@@ -481,6 +487,12 @@ export const ReportIssuePage: React.FC = () => {
           )}
         </div>
 
+        {submitError && (
+          <div className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint text-body-sm font-medium">
+            {submitError}
+          </div>
+        )}
+
         <button
           type="submit"
           className="w-full py-2.5 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white font-medium text-body-md"
@@ -551,7 +563,7 @@ export const ReportIssuePage: React.FC = () => {
 
 export const MyReportedIssuesPage: React.FC = () => {
   const { user } = useAuth();
-  const { issues } = useData();
+  const { issues, appealSpamIssue } = useData();
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -600,10 +612,30 @@ export const MyReportedIssuesPage: React.FC = () => {
                       {iss.complaintId}
                     </span>
                     <PriorityBadge priority={iss.priority} />
-                    <IssueStatusBadge status={iss.status} />
+                    {iss.spamStatus === 'QUARANTINED' ? (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-reserved-tint text-reserved">
+                        Under review
+                      </span>
+                    ) : (
+                      <IssueStatusBadge status={iss.status} />
+                    )}
                   </div>
                   <div className="font-medium mt-1">{iss.locationDescription}</div>
                   <div className="text-body-sm text-secondary-text">{iss.description}</div>
+                  {iss.spamStatus === 'CONFIRMED_SPAM' && iss.status === 'REJECTED' && (
+                    <div className="mt-1.5 flex items-center gap-2 text-[12px] text-occupied">
+                      <span>Rejected: {iss.resolutionNotes || 'Not a valid maintenance report'}</span>
+                      {!iss.appealed && (
+                        <button
+                          type="button"
+                          onClick={() => appealSpamIssue(iss.id)}
+                          className="px-2.5 py-0.5 rounded-DEFAULT border border-accent-teal text-accent-teal hover:bg-accent-teal/10 font-medium"
+                        >
+                          Appeal
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
