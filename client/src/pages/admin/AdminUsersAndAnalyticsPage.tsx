@@ -86,29 +86,46 @@ export const AdminStaffPage: React.FC = () => {
 export const AdminUsersPage: React.FC = () => {
   const { users, toggleUserActive, changeUserRole } = useData();
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<UserRole | 'ALL'>('ALL');
 
   const filtered = users.filter(
     (u) =>
-      u.fullName.toLowerCase().includes(search.toLowerCase()) ||
-      u.email.toLowerCase().includes(search.toLowerCase())
+      (roleFilter === 'ALL' || u.role === roleFilter) &&
+      (u.fullName.toLowerCase().includes(search.toLowerCase()) ||
+        u.email.toLowerCase().includes(search.toLowerCase()) ||
+        (u.regNumber || '').toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-headline-lg font-semibold">User Management</h1>
+          <h1 className="text-headline-lg font-semibold">Students &amp; User Directory</h1>
           <p className="text-body-sm text-secondary-text mt-0.5">
-            Manage institutional accounts, role assignments, and active status.
+            Dean oversight of all enrolled students, HODs, faculty, and repair staff.
           </p>
         </div>
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter users..."
-          className="px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm w-full sm:w-64"
-        />
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as UserRole | 'ALL')}
+            className="px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm"
+          >
+            <option value="ALL">All Roles</option>
+            <option value="STUDENT">Students Only</option>
+            <option value="HOD">HODs (9 Depts)</option>
+            <option value="FACULTY">Faculty</option>
+            <option value="MAINTENANCE_STAFF">Staff (Repairs)</option>
+            <option value="DEAN">Dean</option>
+          </select>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search name, email, or reg no..."
+            className="px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm w-full sm:w-64"
+          />
+        </div>
       </div>
 
       <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg overflow-x-auto">
@@ -132,18 +149,23 @@ export const AdminUsersPage: React.FC = () => {
                     </div>
                     <div>
                       <div className="font-medium">{u.fullName}</div>
-                      <div className="text-[12px] text-secondary-text">{u.email}</div>
+                      <div className="text-[12px] text-secondary-text">
+                        {u.regNumber ? `Reg: ${u.regNumber} • ` : ''}{u.email}
+                      </div>
                     </div>
                   </div>
                 </td>
-                <td className="py-3 px-4">{u.department || '—'}</td>
+                <td className="py-3 px-4">
+                  {u.department || '—'} {u.departmentCode ? `(${u.departmentCode})` : ''}
+                </td>
                 <td className="py-3 px-4">
                   <select
                     value={u.role}
                     onChange={(e) => changeUserRole(u.id, e.target.value as UserRole)}
                     className="px-2 py-1 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-[12px]"
                   >
-                    <option value="ADMIN">ADMIN</option>
+                    <option value="DEAN">DEAN</option>
+                    <option value="HOD">HOD</option>
                     <option value="FACULTY">FACULTY</option>
                     <option value="MAINTENANCE_STAFF">MAINTENANCE_STAFF</option>
                     <option value="STUDENT">STUDENT</option>

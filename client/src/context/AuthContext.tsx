@@ -1,12 +1,26 @@
 import React, { createContext, useContext, useState } from 'react';
-import { User, UserRole } from '../types';
-import { INITIAL_USERS } from '../data/mockData';
+import { DepartmentCode, User, UserRole } from '../types';
+import { INITIAL_USERS, MIT_DEPARTMENTS } from '../data/mockData';
 
 interface AuthContextValue {
   user: User | null;
-  login: (email: string, password?: string) => { ok: boolean; error?: string };
-  loginAsRole: (role: UserRole) => void;
-  register: (payload: { fullName: string; email: string; department?: string; phone?: string }) => void;
+  loginWithCredentials: (
+    role: Exclude<UserRole, 'STUDENT'>,
+    usernameOrEmail: string,
+    password: string
+  ) => { ok: boolean; error?: string };
+  loginStudentByRegNumber: (
+    regNumber: string,
+    departmentCode?: DepartmentCode
+  ) => { ok: boolean; error?: string };
+  loginAsRole: (role: UserRole, departmentCode?: DepartmentCode) => void;
+  register: (payload: {
+    fullName: string;
+    email: string;
+    regNumber?: string;
+    departmentCode?: DepartmentCode;
+    phone?: string;
+  }) => void;
   logout: () => void;
   updateProfile: (updates: Partial<User>) => void;
 }
@@ -35,36 +49,88 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const login = (email: string) => {
+  const loginWithCredentials: AuthContextValue['loginWithCredentials'] = (
+    role,
+    usernameOrEmail,
+    password
+  ) => {
+    const q = usernameOrEmail.trim().toLowerCase();
+    if (!q || !password.trim()) {
+      return { ok: false, error: 'Username and password are required.' };
+    }
     const found = INITIAL_USERS.find(
-      (u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.isActive
+      (u) =>
+        u.role === role &&
+        u.isActive &&
+        (u.username?.toLowerCase() === q || u.email.toLowerCase() === q)
     );
     if (!found) {
-      return { ok: false, error: 'Invalid credentials or inactive account. Try a demo role below.' };
+      return {
+        ok: false,
+        error: `No active ${role.replace('_', ' ')} account matched "${usernameOrEmail}". Use a demo account below.`,
+      };
     }
     persistUser(found);
     return { ok: true };
   };
 
-  const loginAsRole = (role: UserRole) => {
-    const found = INITIAL_USERS.find((u) => u.role === role);
+  const loginStudentByRegNumber: AuthContextValue['loginStudentByRegNumber'] = (
+    regNumber,
+    departmentCode = 'IT'
+  ) => {
+    const cleaned = regNumber.trim();
+    if (!cleaned || cleaned.length < 4) {
+      return { ok: false, error: 'Please enter a valid student Registration Number.' };
+    }
+    const existing = INITIAL_USERS.find(
+      (u) => u.role === 'STUDENT' && u.regNumber?.toLowerCase() === cleaned.toLowerCase()
+    );
+    if (existing) {
+      persistUser(existing);
+      return { ok: true };
+    }
+    const dept = MIT_DEPARTMENTS.find((d) => d.code === departmentCode) || MIT_DEPARTMENTS[6];
+    const studentUser: User = {
+      id: `u-student-${cleaned}`,
+      fullName: `Student (${cleaned})`,
+      regNumber: cleaned,
+      email: `${cleaned}@mitindia.edu`,
+      role: 'STUDENT',
+      department: dept.name,
+      departmentCode: dept.code,
+      isActive: true,
+      avatarInitials: 'ST',
+      createdAt: new Date().toISOString(),
+    };
+    persistUser(studentUser);
+    return { ok: true };
+  };
+
+  const loginAsRole = (role: UserRole, departmentCode?: DepartmentCode) => {
+    const found =
+      (departmentCode &&
+        INITIAL_USERS.find((u) => u.role === role && u.departmentCode === departmentCode)) ||
+      INITIAL_USERS.find((u) => u.role === role);
     if (found) persistUser(found);
   };
 
-  const register = (payload: { fullName: string; email: string; department?: string; phone?: string }) => {
+  const register: AuthContextValue['register'] = (payload) => {
     const initials = payload.fullName
       .split(' ')
       .map((p) => p[0])
       .join('')
       .toUpperCase()
       .slice(0, 2);
+    const dept = MIT_DEPARTMENTS.find((d) => d.code === (payload.departmentCode || 'IT'));
 
     const newUser: User = {
       id: `u-${Date.now()}`,
       fullName: payload.fullName,
+      regNumber: payload.regNumber || `2026${Math.floor(100000 + Math.random() * 899999)}`,
       email: payload.email,
       role: 'STUDENT',
-      department: payload.department || 'B.Tech General',
+      department: dept?.name || 'Information Technology',
+      departmentCode: dept?.code || 'IT',
       phone: payload.phone,
       isActive: true,
       avatarInitials: initials || 'ST',
@@ -81,7 +147,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, loginAsRole, register, logout, updateProfile }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loginWithCredentials,
+        loginStudentByRegNumber,
+        loginAsRole,
+        register,
+        logout,
+        updateProfile,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

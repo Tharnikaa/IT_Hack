@@ -1,11 +1,32 @@
-export type UserRole = 'ADMIN' | 'FACULTY' | 'MAINTENANCE_STAFF' | 'STUDENT';
+export type UserRole = 'DEAN' | 'HOD' | 'FACULTY' | 'MAINTENANCE_STAFF' | 'STUDENT';
+
+export type DepartmentCode =
+  | 'AE'
+  | 'AM'
+  | 'EE'
+  | 'IE'
+  | 'PT'
+  | 'RPT'
+  | 'IT'
+  | 'CT'
+  | 'DASH';
+
+export interface DepartmentInfo {
+  code: DepartmentCode;
+  name: string;
+  hodName: string;
+  hodUsername: string;
+}
 
 export interface User {
   id: string;
   fullName: string;
+  username?: string;
+  regNumber?: string;
   email: string;
   role: UserRole;
   department?: string;
+  departmentCode?: DepartmentCode;
   phone?: string;
   isActive: boolean;
   avatarInitials: string;
@@ -47,6 +68,8 @@ export interface Classroom {
   name: string;
   floorId: string;
   buildingId: string;
+  departmentCode?: DepartmentCode;
+  isSharedComplex?: boolean;
   seatingCapacity: number;
   roomType: RoomType;
   status: RoomOperationalStatus;
@@ -123,6 +146,10 @@ export interface MaintenanceIssue {
   complaintId: string;
   reportedById: string;
   reportedByName: string;
+  reporterRole?: UserRole;
+  reporterDepartmentCode?: DepartmentCode;
+  routedToHodId?: string;
+  routedToHodName?: string;
   buildingId: string;
   floorId?: string;
   classroomId?: string;

@@ -3,6 +3,7 @@ import {
   Booking,
   Building,
   Classroom,
+  DepartmentCode,
   Floor,
   IssueCategory,
   IssueLocationType,
@@ -13,6 +14,7 @@ import {
   MaintenanceStaff,
   NotificationItem,
   User,
+  UserRole,
 } from '../types';
 import {
   INITIAL_BOOKINGS,
@@ -23,6 +25,7 @@ import {
   INITIAL_NOTIFICATIONS,
   INITIAL_STAFF,
   INITIAL_USERS,
+  MIT_DEPARTMENTS,
   TODAY,
 } from '../data/mockData';
 
@@ -38,7 +41,9 @@ interface DataContextValue {
 
   getLiveRoomStatus: (classroom: Classroom, date?: string, startTime?: string, endTime?: string) => LiveRoomStatus;
   checkBookingConflict: (classroomId: string, date: string, startTime: string, endTime: string, excludeBookingId?: string) => Booking | null;
-  createBooking: (input: Omit<Booking, 'id' | 'status' | 'createdAt'>) => { ok: boolean; error?: string; booking?: Booking };
+  createBooking: (
+    input: Omit<Booking, 'id' | 'status' | 'createdAt'> & { userDepartmentCode?: DepartmentCode }
+  ) => { ok: boolean; error?: string; booking?: Booking };
   updateBookingStatus: (bookingId: string, status: Booking['status'], reason?: string) => void;
 
   addClassroom: (room: Omit<Classroom, 'id'>) => void;
@@ -51,6 +56,8 @@ interface DataContextValue {
   createIssue: (input: {
     reportedById: string;
     reportedByName: string;
+    reporterRole?: UserRole;
+    reporterDepartmentCode?: DepartmentCode;
     buildingId: string;
     floorId?: string;
     classroomId?: string;
@@ -115,7 +122,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
     if (matching.some((b) => b.status === 'CONFIRMED')) return 'OCCUPIED';
     if (matching.some((b) => b.status === 'PENDING_APPROVAL')) return 'RESERVED';
-    // Also check if there is a confirmed booking later today
     const laterToday = bookings.some(
       (b) =>
         b.classroomId === classroom.id &&
@@ -149,6 +155,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createBooking: DataContextValue['createBooking'] = (input) => {
     const room = classrooms.find((c) => c.id === input.classroomId);
     if (!room) return { ok: false, error: 'Selected classroom not found.' };
+
+    // Enforce Faculty/HOD booking scope: own department classrooms or shared ALHC complex
+    if (input.userRole === 'FACULTY' || input.userRole === 'HOD') {
+      const isAlhc = room.isSharedComplex || room.buildingId === 'b-alhc';
+      const isOwnDept = Boolean(
+        input.userDepartmentCode && room.departmentCode === input.userDepartmentCode
+      );
+      if (!isAlhc && !isOwnDept) {
+        return {
+          ok: false,
+          error: `Restricted: ${input.userDepartmentCode || 'Your'} faculty can only book ${input.userDepartmentCode || 'their own'} department classrooms or ALHC rooms (not ${room.departmentCode || 'other'} department rooms).`,
+        };
+      }
+    }
+
     if (room.status === 'UNDER_MAINTENANCE') {
       return { ok: false, error: `${room.roomCode} is currently Under Maintenance and cannot be booked.` };
     }
@@ -166,7 +187,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    const autoApprove = input.userRole === 'ADMIN' || input.userRole === 'FACULTY';
+    const autoApprove =
+      input.userRole === 'DEAN' || input.userRole === 'HOD' || input.userRole === 'FACULTY';
     const newBooking: Booking = {
       ...input,
       id: `bk-${Date.now()}`,
@@ -178,7 +200,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: autoApprove ? 'Booking Confirmed' : 'Booking Request Submitted',
       message: `${room.roomCode} reserved for "${input.title}" on ${input.bookingDate} (${input.startTime}–${input.endTime}).`,
       type: 'BOOKING',
-      link: input.userRole === 'ADMIN' ? '/admin/bookings' : '/faculty/bookings',
+      link: input.userRole === 'DEAN' || input.userRole === 'HOD' ? '/admin/bookings' : '/faculty/bookings',
     });
     return { ok: true, booking: newBooking };
   };
@@ -241,15 +263,24 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? 'HIGH'
       : 'MEDIUM';
 
-    const count = issues.length + 40;
+    const count = issues.length + 41;
     const complaintId = `CMP-2026-00${count}`;
     const now = new Date().toISOString();
+
+    const deptCode = input.reporterDepartmentCode || 'IT';
+    const deptInfo = MIT_DEPARTMENTS.find((d) => d.code === deptCode);
+    const routedToHodId = deptInfo ? `u-hod-${deptInfo.code.toLowerCase()}` : undefined;
+    const routedToHodName = deptInfo?.hodName;
 
     const newIssue: MaintenanceIssue = {
       id: `iss-${Date.now()}`,
       complaintId,
       reportedById: input.reportedById,
       reportedByName: input.reportedByName,
+      reporterRole: input.reporterRole,
+      reporterDepartmentCode: deptCode,
+      routedToHodId,
+      routedToHodName,
       buildingId: input.buildingId,
       floorId: input.floorId,
       classroomId: input.classroomId,
@@ -270,8 +301,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         {
           id: `h-${Date.now()}`,
           status: 'PENDING',
-          changedBy: input.reportedByName,
-          note: 'Complaint registered and auto-prioritized.',
+          changedBy: `${input.reportedByName} (${deptCode})`,
+          note: routedToHodName
+            ? `Routed to ${deptCode} HOD (${routedToHodName}).`
+            : 'Complaint registered and auto-prioritized.',
           timestamp: now,
         },
       ],
@@ -292,8 +325,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     pushNotification({
-      title: `New ${priority} Issue: ${complaintId}`,
-      message: `${input.locationDescription} — ${input.description.slice(0, 70)}...`,
+      title: `${deptCode} Dept Issue: ${complaintId}`,
+      message: `Routed to ${routedToHodName || 'HOD'} • ${input.locationDescription}`,
       type: priority === 'CRITICAL' ? 'ALERT' : 'MAINTENANCE',
       link: '/admin/maintenance',
     });

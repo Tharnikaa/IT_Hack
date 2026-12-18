@@ -1,0 +1,187 @@
+import bcrypt from 'bcryptjs';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../config/db';
+import { authenticateJWT, authIpLimiter, loginLimiter } from '../middleware/auth';
+import { validateBody } from '../middleware/validate';
+import { AppError } from '../utils/errors';
+import { signJwt } from '../utils/jwt';
+
+const router = Router();
+
+const strongPassword = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .regex(/[A-Z]/, 'Password must contain an uppercase letter')
+  .regex(/[a-z]/, 'Password must contain a lowercase letter')
+  .regex(/[0-9]/, 'Password must contain a number')
+  .regex(/[^A-Za-z0-9]/, 'Password must contain a special character');
+
+const registerSchema = z.object({
+  fullName: z.string().min(2).max(255),
+  email: z.string().email().max(255),
+  password: strongPassword,
+  department: z.string().max(120).optional(),
+  phone: z.string().max(40).optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: strongPassword,
+});
+
+router.use(authIpLimiter);
+
+// Public registration ALWAYS creates a STUDENT; any role field is ignored
+router.post('/register', validateBody(registerSchema), async (req, res, next) => {
+  try {
+    const email = req.body.email.toLowerCase().trim();
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new AppError(409, 'Email is already registered.', 'EMAIL_EXISTS');
+    }
+
+    const passwordHash = await bcrypt.hash(req.body.password, 12);
+    const user = await prisma.user.create({
+      data: {
+        fullName: req.body.fullName.trim(),
+        email,
+        passwordHash,
+        role: 'STUDENT',
+        department: req.body.department ?? null,
+        phone: req.body.phone ?? null,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        role: true,
+        department: true,
+        phone: true,
+        tokenVersion: true,
+      },
+    });
+
+    const token = signJwt({
+      userId: user.id,
+      role: user.role,
+      email: user.email,
+      tv: user.tokenVersion,
+    });
+
+    res.status(201).json({
+      token,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        email: user.email,
+        role: user.role,
+        department: user.department,
+        phone: user.phone,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/login', loginLimiter, validateBody(loginSchema), async (req, res, next) => {
+  try {
+    const email = req.body.email.toLowerCase().trim();
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || !user.isActive) {
+      throw new AppError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
+    }
+
+    const valid = await bcrypt.compare(req.body.password, user.passwordHash);
+    if (!valid) {
+      throw new AppError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
+    }
+
+    const token = signJwt({
+      userId: user.id,
+      role: user.role,
+      email: user.email,
+      tv: user.tokenVersion,
+    });
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        email: user.email,
+        role: user.role,
+        department: user.department,
+        phone: user.phone,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/logout', authenticateJWT, (_req, res) => {
+  res.json({ message: 'Logged out successfully.' });
+});
+
+router.get('/me', authenticateJWT, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        role: true,
+        department: true,
+        phone: true,
+        isActive: true,
+        createdAt: true,
+        staffProfile: true,
+      },
+    });
+    res.json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/password', authenticateJWT, validateBody(changePasswordSchema), async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
+    if (!user) throw new AppError(404, 'User not found.');
+
+    const valid = await bcrypt.compare(req.body.currentPassword, user.passwordHash);
+    if (!valid) {
+      throw new AppError(400, 'Current password is incorrect.', 'INVALID_PASSWORD');
+    }
+
+    const passwordHash = await bcrypt.hash(req.body.newPassword, 12);
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        tokenVersion: { increment: 1 },
+      },
+    });
+
+    const token = signJwt({
+      userId: updated.id,
+      role: updated.role,
+      email: updated.email,
+      tv: updated.tokenVersion,
+    });
+
+    res.json({ token, message: 'Password updated successfully.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

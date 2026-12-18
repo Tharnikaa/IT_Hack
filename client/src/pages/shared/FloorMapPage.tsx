@@ -1,399 +1,291 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
+  Search,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Maximize2,
+  Minimize2,
   Building2,
-  Calendar,
-  Clock,
-  Users,
-  MonitorPlay,
-  Wind,
-  Wifi,
-  Laptop,
-  Presentation,
-  SquarePen,
-  X,
-  Wrench,
-  CalendarPlus,
+  FilterX,
 } from 'lucide-react';
-import { useData } from '../../context/DataContext';
-import { useAuth } from '../../context/AuthContext';
-import { TODAY } from '../../data/mockData';
-import { Classroom, LiveRoomStatus } from '../../types';
-import { RoomStatusBadge } from '../../components/StatusBadge';
-
-const FACILITY_ICON: Record<string, React.ReactNode> = {
-  MonitorPlay: <MonitorPlay className="w-3.5 h-3.5" />,
-  Wind: <Wind className="w-3.5 h-3.5" />,
-  Wifi: <Wifi className="w-3.5 h-3.5" />,
-  Laptop: <Laptop className="w-3.5 h-3.5" />,
-  Presentation: <Presentation className="w-3.5 h-3.5" />,
-  SquarePen: <SquarePen className="w-3.5 h-3.5" />,
-};
-
-const STATUS_CARD_BORDER: Record<LiveRoomStatus, string> = {
-  AVAILABLE: 'border-available/40 hover:border-available',
-  OCCUPIED: 'border-occupied/40 hover:border-occupied',
-  RESERVED: 'border-reserved/40 hover:border-reserved',
-  UNDER_MAINTENANCE: 'border-maintenance/40 hover:border-maintenance opacity-90',
-};
+import {
+  ALHC_CLASSROOMS,
+  ALHC_FLOORS,
+  ALHCClassroom,
+  ALHCFloorNumber,
+  ALHCStatus,
+} from '../../data/alhcFloorData';
+import { FloorPlan } from '../../components/alhc/FloorPlan';
+import { ClassroomDetailsPanel } from '../../components/alhc/ClassroomDetailsPanel';
+import { STATUS_STYLE } from '../../components/alhc/ClassroomBlock';
 
 export const FloorMapPage: React.FC = () => {
-  const { buildings, floors, classrooms, bookings, issues, getLiveRoomStatus } = useData();
-  const { user } = useAuth();
-  const navigate = useNavigate();
+  const [selectedFloor, setSelectedFloor] = useState<ALHCFloorNumber>(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<ALHCStatus | 'ALL'>('ALL');
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [selectedClassroom, setSelectedClassroom] = useState<ALHCClassroom | null>(null);
 
-  const [selectedBuildingId, setSelectedBuildingId] = useState(buildings[0]?.id || '');
-  const buildingFloors = useMemo(
-    () => floors.filter((f) => f.buildingId === selectedBuildingId).sort((a, b) => a.floorNumber - b.floorNumber),
-    [floors, selectedBuildingId]
+  const floorClassrooms = useMemo(
+    () => ALHC_CLASSROOMS.filter((c) => c.floor === selectedFloor),
+    [selectedFloor]
   );
 
-  const [selectedFloorId, setSelectedFloorId] = useState(buildingFloors[1]?.id || buildingFloors[0]?.id || '');
-  const [previewDate, setPreviewDate] = useState(TODAY);
-  const [previewStart, setPreviewStart] = useState('10:30');
-  const [previewEnd, setPreviewEnd] = useState('11:30');
-  const [statusFilter, setStatusFilter] = useState<LiveRoomStatus | 'ALL'>('ALL');
-  const [drawerRoom, setDrawerRoom] = useState<Classroom | null>(null);
+  // Dynamically derived floor statistics from the 7 classrooms on the selected floor
+  const floorStats = useMemo(() => {
+    return {
+      total: floorClassrooms.length,
+      available: floorClassrooms.filter((c) => c.status === 'available').length,
+      occupied: floorClassrooms.filter((c) => c.status === 'occupied').length,
+      reserved: floorClassrooms.filter((c) => c.status === 'reserved').length,
+      maintenance: floorClassrooms.filter((c) => c.status === 'maintenance').length,
+    };
+  }, [floorClassrooms]);
 
-  const handleBuildingChange = (bId: string) => {
-    setSelectedBuildingId(bId);
-    const nextFloors = floors.filter((f) => f.buildingId === bId).sort((a, b) => a.floorNumber - b.floorNumber);
-    setSelectedFloorId(nextFloors[0]?.id || '');
+  // Matching classrooms on current floor for filtering
+  const matchingIds = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const ids = new Set<string>();
+    floorClassrooms.forEach((c) => {
+      const matchSearch = !q || c.roomNumber.toLowerCase().includes(q);
+      const effectiveStatus = onlyAvailable ? 'available' : statusFilter;
+      const matchStatus = effectiveStatus === 'ALL' || c.status === effectiveStatus;
+      if (matchSearch && matchStatus) {
+        ids.add(c.id);
+      }
+    });
+    return ids;
+  }, [floorClassrooms, searchQuery, statusFilter, onlyAvailable]);
+
+  const handleSearchChange = (val: string) => {
+    setSearchQuery(val);
+    const trimmed = val.trim().toLowerCase();
+    if (!trimmed) return;
+    // Search across all 28 classrooms; if exact/unique match, jump to floor & open details
+    const exact = ALHC_CLASSROOMS.find(
+      (c) => c.roomNumber.toLowerCase() === trimmed
+    );
+    const partialMatches = ALHC_CLASSROOMS.filter((c) =>
+      c.roomNumber.toLowerCase().includes(trimmed)
+    );
+    const target = exact || (partialMatches.length === 1 ? partialMatches[0] : null);
+    if (target) {
+      setSelectedFloor(target.floor);
+      setSelectedClassroom(target);
+    }
   };
 
-  const floorRooms = useMemo(() => {
-    return classrooms
-      .filter((c) => c.floorId === selectedFloorId)
-      .filter((c) => {
-        if (statusFilter === 'ALL') return true;
-        return getLiveRoomStatus(c, previewDate, previewStart, previewEnd) === statusFilter;
-      });
-  }, [classrooms, selectedFloorId, statusFilter, previewDate, previewStart, previewEnd, getLiveRoomStatus]);
+  const resetFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('ALL');
+    setOnlyAvailable(false);
+    setSelectedClassroom(null);
+  };
 
-  const counts = useMemo(() => {
-    const allOnFloor = classrooms.filter((c) => c.floorId === selectedFloorId);
-    const c = { AVAILABLE: 0, OCCUPIED: 0, RESERVED: 0, UNDER_MAINTENANCE: 0 };
-    allOnFloor.forEach((r) => {
-      c[getLiveRoomStatus(r, previewDate, previewStart, previewEnd)]++;
-    });
-    return c;
-  }, [classrooms, selectedFloorId, previewDate, previewStart, previewEnd, getLiveRoomStatus]);
-
-  const drawerBookings = drawerRoom
-    ? bookings.filter((b) => b.classroomId === drawerRoom.id && b.bookingDate === previewDate && b.status !== 'CANCELLED')
-    : [];
-  const drawerIssues = drawerRoom
-    ? issues.filter((i) => i.classroomId === drawerRoom.id && i.status !== 'CLOSED')
-    : [];
+  const currentFloorMeta = ALHC_FLOORS.find((f) => f.floor === selectedFloor);
 
   return (
-    <div className="space-y-6">
+    <div
+      className={`space-y-4 ${
+        isFullscreen
+          ? 'fixed inset-0 z-40 bg-light-background dark:bg-dark-background p-6 overflow-y-auto'
+          : ''
+      }`}
+    >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h1 className="text-headline-lg font-semibold">Interactive Floor Map</h1>
-          <p className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant mt-0.5">
-            Live spatial availability across campus buildings, floors, and time slots.
-          </p>
+          <div className="flex items-center gap-2 text-label-sm font-medium text-accent-teal">
+            <Building2 className="w-4 h-4" />
+            <span>Madras Institute of Technology, Anna University</span>
+          </div>
+          <h1 className="text-headline-lg font-semibold text-light-on-surface dark:text-dark-on-surface mt-0.5">
+            Abdul Kalam Lecture Complex (ALHC) — Floor Map
+          </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-label-sm px-2.5 py-1 rounded-full bg-available-tint text-on-available-tint border border-available/30">
-            Available: {counts.AVAILABLE}
-          </span>
-          <span className="text-label-sm px-2.5 py-1 rounded-full bg-occupied-tint text-on-occupied-tint border border-occupied/30">
-            Occupied: {counts.OCCUPIED}
-          </span>
-          <span className="text-label-sm px-2.5 py-1 rounded-full bg-reserved-tint text-on-reserved-tint border border-reserved/30">
-            Reserved: {counts.RESERVED}
-          </span>
-          <span className="text-label-sm px-2.5 py-1 rounded-full bg-maintenance-tint text-on-maintenance-tint border border-maintenance/30">
-            Maintenance: {counts.UNDER_MAINTENANCE}
-          </span>
+
+        {/* Status Legend */}
+        <div className="flex flex-wrap items-center gap-3 bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg px-3.5 py-2">
+          {(['available', 'occupied', 'reserved', 'maintenance'] as ALHCStatus[]).map((st) => (
+            <div key={st} className="inline-flex items-center gap-1.5 text-label-sm font-medium">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: STATUS_STYLE[st].dot }}
+              />
+              <span>{STATUS_STYLE[st].label}</span>
+            </div>
+          ))}
         </div>
       </div>
 
-      {/* Controls Bar */}
-      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-gutter-md items-end">
-        <div>
-          <label className="block text-label-sm font-medium text-secondary-text mb-1">Building</label>
-          <div className="relative">
-            <Building2 className="w-4 h-4 text-accent-teal absolute left-3 top-1/2 -translate-y-1/2" />
-            <select
-              value={selectedBuildingId}
-              onChange={(e) => handleBuildingChange(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
-            >
-              {buildings.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.code} — {b.name}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Prominent Floor Selector */}
+      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+          {ALHC_FLOORS.map((f) => {
+            const active = f.floor === selectedFloor;
+            return (
+              <button
+                key={f.floor}
+                type="button"
+                onClick={() => {
+                  setSelectedFloor(f.floor);
+                  setSelectedClassroom(null);
+                }}
+                className={`px-3.5 py-2 rounded-DEFAULT text-body-sm font-medium border transition-colors duration-state-change ${
+                  active
+                    ? 'bg-primary-navy text-white border-primary-navy dark:bg-accent-teal dark:text-on-accent-teal dark:border-accent-teal'
+                    : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-accent-teal'
+                }`}
+              >
+                {f.label} ({f.floor})
+              </button>
+            );
+          })}
         </div>
 
-        <div>
-          <label className="block text-label-sm font-medium text-secondary-text mb-1">Floor</label>
+        <div className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant font-medium px-1">
+          Showing <strong className="text-light-on-surface dark:text-dark-on-surface">{currentFloorMeta?.label}</strong> •{' '}
+          <strong className="text-light-on-surface dark:text-dark-on-surface">{floorStats.total}</strong> Classrooms
+        </div>
+      </div>
+
+      {/* Dynamic Floor Summary Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg px-4 py-2.5">
+          <div className="text-[11px] text-secondary-text">Total Classrooms</div>
+          <div className="text-headline-md font-semibold">{floorStats.total}</div>
+        </div>
+        <div className="bg-light-surface dark:bg-dark-surface border border-available/30 rounded-lg px-4 py-2.5">
+          <div className="text-[11px] text-on-available-tint dark:text-available">Available</div>
+          <div className="text-headline-md font-semibold text-available">{floorStats.available}</div>
+        </div>
+        <div className="bg-light-surface dark:bg-dark-surface border border-occupied/30 rounded-lg px-4 py-2.5">
+          <div className="text-[11px] text-on-occupied-tint dark:text-occupied">Occupied</div>
+          <div className="text-headline-md font-semibold text-occupied">{floorStats.occupied}</div>
+        </div>
+        <div className="bg-light-surface dark:bg-dark-surface border border-reserved/30 rounded-lg px-4 py-2.5">
+          <div className="text-[11px] text-on-reserved-tint dark:text-reserved">Reserved</div>
+          <div className="text-headline-md font-semibold text-reserved">{floorStats.reserved}</div>
+        </div>
+        <div className="col-span-2 sm:col-span-1 bg-light-surface dark:bg-dark-surface border border-maintenance/30 rounded-lg px-4 py-2.5">
+          <div className="text-[11px] text-secondary-text">Under Maintenance</div>
+          <div className="text-headline-md font-semibold text-maintenance">{floorStats.maintenance}</div>
+        </div>
+      </div>
+
+      {/* Filters & Map Controls */}
+      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1">
+          {/* Search Room */}
+          <div className="relative w-full sm:w-56">
+            <Search className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="Search room (e.g. ALHC-104)"
+              className="w-full pl-9 pr-3 py-1.5 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+
+          {/* Status Filter */}
           <select
-            value={selectedFloorId}
-            onChange={(e) => setSelectedFloorId(e.target.value)}
-            className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
-          >
-            {buildingFloors.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.floorName}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-label-sm font-medium text-secondary-text mb-1">Date</label>
-          <div className="relative">
-            <Calendar className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="date"
-              value={previewDate}
-              onChange={(e) => setPreviewDate(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-label-sm font-medium text-secondary-text mb-1">Time Window</label>
-          <div className="flex items-center gap-1.5">
-            <Clock className="w-4 h-4 text-secondary-text shrink-0" />
-            <input
-              type="time"
-              value={previewStart}
-              onChange={(e) => setPreviewStart(e.target.value)}
-              className="w-full px-2 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
-            />
-            <span className="text-secondary-text">–</span>
-            <input
-              type="time"
-              value={previewEnd}
-              onChange={(e) => setPreviewEnd(e.target.value)}
-              className="w-full px-2 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-label-sm font-medium text-secondary-text mb-1">Status Filter</label>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as LiveRoomStatus | 'ALL')}
-            className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            value={onlyAvailable ? 'available' : statusFilter}
+            disabled={onlyAvailable}
+            onChange={(e) => setStatusFilter(e.target.value as ALHCStatus | 'ALL')}
+            className="px-3 py-1.5 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm disabled:opacity-50"
           >
             <option value="ALL">All Statuses</option>
-            <option value="AVAILABLE">Available Only</option>
-            <option value="OCCUPIED">Occupied</option>
-            <option value="RESERVED">Reserved</option>
-            <option value="UNDER_MAINTENANCE">Under Maintenance</option>
+            <option value="available">Available</option>
+            <option value="occupied">Occupied</option>
+            <option value="reserved">Reserved</option>
+            <option value="maintenance">Under Maintenance</option>
           </select>
+
+          {/* Show Only Available Toggle */}
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-body-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={onlyAvailable}
+              onChange={(e) => setOnlyAvailable(e.target.checked)}
+              className="rounded text-available focus:ring-available"
+            />
+            <span>Show only available</span>
+          </label>
+
+          {/* Reset Filters */}
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="px-3 py-1.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal text-body-sm inline-flex items-center gap-1.5"
+          >
+            <FilterX className="w-3.5 h-3.5" />
+            Reset
+          </button>
+        </div>
+
+        {/* Zoom & Fullscreen Controls */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+            title="Zoom Out"
+            className="p-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal"
+          >
+            <ZoomOut className="w-4 h-4" />
+          </button>
+          <span className="font-mono text-mono-sm px-2 min-w-[52px] text-center">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+            title="Zoom In"
+            className="p-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal"
+          >
+            <ZoomIn className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            title="Reset Map Zoom"
+            className="p-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((f) => !f)}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Map'}
+            className="p-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal"
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
         </div>
       </div>
 
-      {/* Floor Plan Architectural Canvas */}
-      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-6">
-        <div className="flex items-center justify-between mb-4 pb-3 border-b border-light-outline dark:border-dark-outline">
-          <div className="text-title-md font-semibold">
-            {buildings.find((b) => b.id === selectedBuildingId)?.name} —{' '}
-            {buildingFloors.find((f) => f.id === selectedFloorId)?.floorName}
-          </div>
-          <span className="text-label-sm text-secondary-text">Click any room to inspect schedule &amp; actions</span>
-        </div>
+      {/* Architectural Floor Plan */}
+      <FloorPlan
+        floor={selectedFloor}
+        classrooms={floorClassrooms}
+        selectedClassroomId={selectedClassroom?.id || null}
+        matchingIds={matchingIds}
+        zoom={zoom}
+        onSelectClassroom={(room) => setSelectedClassroom(room)}
+        onSelectFloor={(fl) => {
+          setSelectedFloor(fl);
+          setSelectedClassroom(null);
+        }}
+      />
 
-        {floorRooms.length === 0 ? (
-          <div className="py-12 text-center text-secondary-text text-body-md">
-            No classrooms match the selected floor and status filter.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {/* Corridor Banner */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {floorRooms.map((room) => {
-                const liveStatus = getLiveRoomStatus(room, previewDate, previewStart, previewEnd);
-                const activeBooking = bookings.find(
-                  (b) =>
-                    b.classroomId === room.id &&
-                    b.bookingDate === previewDate &&
-                    b.status === 'CONFIRMED' &&
-                    previewStart < b.endTime &&
-                    previewEnd > b.startTime
-                );
-
-                return (
-                  <button
-                    key={room.id}
-                    type="button"
-                    onClick={() => setDrawerRoom(room)}
-                    className={`text-left p-4 rounded-lg border-2 bg-light-surface-container-low dark:bg-dark-surface-container-low transition-all ${STATUS_CARD_BORDER[liveStatus]}`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <div>
-                        <span className="font-mono text-mono-sm font-semibold text-primary-navy dark:text-dark-primary">
-                          {room.roomCode}
-                        </span>
-                        <h3 className="text-title-md font-semibold text-light-on-surface dark:text-dark-on-surface">
-                          {room.name}
-                        </h3>
-                      </div>
-                      <RoomStatusBadge status={liveStatus} size="sm" />
-                    </div>
-
-                    <div className="flex items-center gap-4 text-body-sm text-secondary-text dark:text-dark-on-surface-variant mb-3">
-                      <span className="inline-flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5" />
-                        {room.seatingCapacity} seats
-                      </span>
-                      <span className="text-[11px] uppercase tracking-wide font-medium">
-                        {room.roomType.replace('_', ' ')}
-                      </span>
-                    </div>
-
-                    {activeBooking && (
-                      <div className="mb-3 px-2.5 py-1.5 rounded-sm bg-occupied-tint/60 dark:bg-occupied/10 text-[12px] text-on-occupied-tint dark:text-occupied truncate">
-                        {activeBooking.startTime}–{activeBooking.endTime}: {activeBooking.title}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {room.facilities.map((fac) => (
-                        <span
-                          key={fac.id}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-[11px] border ${
-                            fac.isOperational
-                              ? 'border-light-outline dark:border-dark-outline bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                              : 'border-occupied/30 bg-occupied-tint text-occupied line-through'
-                          }`}
-                        >
-                          {FACILITY_ICON[fac.icon]}
-                          {fac.name}
-                        </span>
-                      ))}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Room Detail Slide-Over Drawer */}
-      {drawerRoom && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-deep-navy/40">
-          <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface h-full border-l border-light-outline dark:border-dark-outline p-6 overflow-y-auto flex flex-col justify-between">
-            <div className="space-y-5">
-              <div className="flex items-start justify-between gap-3 pb-4 border-b border-light-outline dark:border-dark-outline">
-                <div>
-                  <span className="font-mono text-mono-sm text-accent-teal">{drawerRoom.roomCode}</span>
-                  <h2 className="text-headline-md font-semibold mt-0.5">{drawerRoom.name}</h2>
-                  <p className="text-body-sm text-secondary-text">
-                    Capacity: {drawerRoom.seatingCapacity} • {drawerRoom.roomType.replace('_', ' ')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDrawerRoom(null)}
-                  className="p-1.5 rounded-DEFAULT hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div>
-                <div className="text-label-sm font-medium text-secondary-text mb-2">Live Status</div>
-                <RoomStatusBadge
-                  status={getLiveRoomStatus(drawerRoom, previewDate, previewStart, previewEnd)}
-                />
-              </div>
-
-              <div>
-                <div className="text-label-sm font-medium text-secondary-text mb-2">Facilities</div>
-                <div className="grid grid-cols-2 gap-2">
-                  {drawerRoom.facilities.map((f) => (
-                    <div
-                      key={f.id}
-                      className="flex items-center justify-between px-3 py-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-body-sm"
-                    >
-                      <span className="flex items-center gap-2">
-                        {FACILITY_ICON[f.icon]}
-                        {f.name} (×{f.quantity})
-                      </span>
-                      <span className={f.isOperational ? 'text-available text-[11px]' : 'text-occupied text-[11px]'}>
-                        {f.isOperational ? 'OK' : 'Fault'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="text-label-sm font-medium text-secondary-text mb-2">
-                  Schedule on {previewDate}
-                </div>
-                {drawerBookings.length === 0 ? (
-                  <p className="text-body-sm text-secondary-text">No bookings scheduled for this date.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {drawerBookings.map((b) => (
-                      <div
-                        key={b.id}
-                        className="p-3 rounded-DEFAULT border border-light-outline dark:border-dark-outline bg-light-surface-container-low dark:bg-dark-surface-container"
-                      >
-                        <div className="font-medium text-body-sm">{b.title}</div>
-                        <div className="text-[12px] text-secondary-text">
-                          {b.startTime}–{b.endTime} • {b.userName} ({b.status})
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {drawerIssues.length > 0 && (
-                <div>
-                  <div className="text-label-sm font-medium text-occupied mb-2">Active Maintenance Issues</div>
-                  {drawerIssues.map((iss) => (
-                    <div
-                      key={iss.id}
-                      className="p-3 rounded-DEFAULT border border-occupied/30 bg-occupied-tint/40 text-body-sm"
-                    >
-                      <div className="font-mono text-[11px] font-semibold">{iss.complaintId}</div>
-                      <div>{iss.description}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="pt-4 mt-6 border-t border-light-outline dark:border-dark-outline flex gap-3">
-              {(user?.role === 'ADMIN' || user?.role === 'FACULTY') && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/faculty/book?room=${drawerRoom.id}`)}
-                  className="flex-1 py-2.5 px-4 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white text-body-sm font-medium flex items-center justify-center gap-2"
-                >
-                  <CalendarPlus className="w-4 h-4" />
-                  Book Room
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => navigate(`/student/report?room=${drawerRoom.id}`)}
-                className="flex-1 py-2.5 px-4 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant hover:border-accent-teal text-body-sm font-medium flex items-center justify-center gap-2"
-              >
-                <Wrench className="w-4 h-4" />
-                Report Issue
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Right-Side Drawer (Desktop) / Bottom Sheet (Mobile) */}
+      <ClassroomDetailsPanel
+        classroom={selectedClassroom}
+        onClose={() => setSelectedClassroom(null)}
+      />
     </div>
   );
 };

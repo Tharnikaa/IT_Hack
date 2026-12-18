@@ -115,6 +115,7 @@ export const FacultyDashboardPage: React.FC = () => {
 
 export const ExploreClassroomsPage: React.FC = () => {
   const { classrooms, buildings, getLiveRoomStatus } = useData();
+  const { user } = useAuth();
   const navigate = useNavigate();
 
   const [minCapacity, setMinCapacity] = useState(0);
@@ -122,6 +123,12 @@ export const ExploreClassroomsPage: React.FC = () => {
   const [date, setDate] = useState(TODAY);
   const [startTime, setStartTime] = useState('10:30');
   const [endTime, setEndTime] = useState('11:30');
+
+  const isRoomAllowedForUser = (c: (typeof classrooms)[number]) => {
+    if (user?.role === 'DEAN') return true;
+    if (c.isSharedComplex || c.buildingId === 'b-alhc') return true;
+    return Boolean(user?.departmentCode && c.departmentCode === user.departmentCode);
+  };
 
   const filtered = useMemo(() => {
     return classrooms.filter((c) => {
@@ -218,18 +225,26 @@ export const ExploreClassroomsPage: React.FC = () => {
         {filtered.map((c) => {
           const b = buildings.find((x) => x.id === c.buildingId);
           const status = getLiveRoomStatus(c, date, startTime, endTime);
+          const allowed = isRoomAllowedForUser(c);
           return (
             <div
               key={c.id}
-              className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 flex flex-col justify-between gap-4"
+              className={`bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 flex flex-col justify-between gap-4 ${
+                !allowed ? 'opacity-65' : ''
+              }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div>
-                    <span className="font-mono text-mono-sm text-accent-teal font-semibold">
-                      {c.roomCode}
-                    </span>
-                    <h3 className="text-title-md font-semibold">{c.name}</h3>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-mono-sm text-accent-teal font-semibold">
+                        {c.roomCode}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-light-surface-container dark:bg-dark-surface-container text-secondary-text">
+                        {c.isSharedComplex ? 'ALHC Shared' : `${c.departmentCode} Dept`}
+                      </span>
+                    </div>
+                    <h3 className="text-title-md font-semibold mt-0.5">{c.name}</h3>
                     <div className="text-[12px] text-secondary-text">{b?.name}</div>
                   </div>
                   <RoomStatusBadge status={status} size="sm" />
@@ -254,13 +269,17 @@ export const ExploreClassroomsPage: React.FC = () => {
 
               <button
                 type="button"
-                disabled={status === 'UNDER_MAINTENANCE' || status === 'OCCUPIED'}
+                disabled={!allowed || status === 'UNDER_MAINTENANCE' || status === 'OCCUPIED'}
                 onClick={() =>
                   navigate(`/faculty/book?room=${c.id}&date=${date}&start=${startTime}&end=${endTime}`)
                 }
                 className="w-full py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy disabled:opacity-40 text-white text-body-sm font-medium transition-colors"
               >
-                {status === 'AVAILABLE' || status === 'RESERVED' ? 'Book This Room' : 'Unavailable'}
+                {!allowed
+                  ? `Restricted (${c.departmentCode} Dept Only)`
+                  : status === 'AVAILABLE' || status === 'RESERVED'
+                  ? 'Book This Room'
+                  : 'Unavailable'}
               </button>
             </div>
           );
@@ -276,7 +295,23 @@ export const BookClassroomPage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [classroomId, setClassroomId] = useState(params.get('room') || classrooms[0]?.id || '');
+  const bookableClassrooms = useMemo(() => {
+    if (user?.role === 'DEAN') return classrooms;
+    return classrooms.filter(
+      (c) =>
+        c.isSharedComplex ||
+        c.buildingId === 'b-alhc' ||
+        (user?.departmentCode && c.departmentCode === user.departmentCode)
+    );
+  }, [classrooms, user]);
+
+  const roomParam = params.get('room');
+  const resolvedParamRoom =
+    bookableClassrooms.find((c) => c.id === roomParam || c.roomCode === roomParam)?.id ||
+    bookableClassrooms[0]?.id ||
+    '';
+
+  const [classroomId, setClassroomId] = useState(resolvedParamRoom);
   const [bookingDate, setBookingDate] = useState(params.get('date') || TODAY);
   const [startTime, setStartTime] = useState(params.get('start') || '12:00');
   const [endTime, setEndTime] = useState(params.get('end') || '13:00');
@@ -296,6 +331,7 @@ export const BookClassroomPage: React.FC = () => {
       userId: user.id,
       userName: user.fullName,
       userRole: user.role,
+      userDepartmentCode: user.departmentCode,
       title,
       purpose,
       expectedAttendees,
@@ -325,15 +361,17 @@ export const BookClassroomPage: React.FC = () => {
         className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-6 space-y-4"
       >
         <div>
-          <label className="block text-label-lg font-medium mb-1">Select Classroom</label>
+          <label className="block text-label-lg font-medium mb-1">
+            Select Classroom ({user?.departmentCode ? `${user.departmentCode} Dept or ALHC` : 'All'})
+          </label>
           <select
             value={classroomId}
             onChange={(e) => setClassroomId(e.target.value)}
             className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
           >
-            {classrooms.map((c) => (
+            {bookableClassrooms.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.roomCode} — {c.name} (Cap: {c.seatingCapacity})
+                {c.roomCode} — {c.name} ({c.isSharedComplex ? 'ALHC Shared' : `${c.departmentCode} Dept`}, Cap: {c.seatingCapacity})
                 {c.status === 'UNDER_MAINTENANCE' ? ' [UNDER MAINTENANCE]' : ''}
               </option>
             ))}

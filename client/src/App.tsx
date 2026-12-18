@@ -36,7 +36,8 @@ import {
 import { UserRole } from './types';
 
 const ROLE_HOME: Record<UserRole, string> = {
-  ADMIN: '/admin',
+  DEAN: '/admin',
+  HOD: '/admin',
   FACULTY: '/faculty',
   MAINTENANCE_STAFF: '/staff',
   STUDENT: '/student',

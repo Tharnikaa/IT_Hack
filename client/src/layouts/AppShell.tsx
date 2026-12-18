@@ -39,12 +39,12 @@ interface NavItem {
 }
 
 const ROLE_NAV: Record<UserRole, { group: string; items: NavItem[] }[]> = {
-  ADMIN: [
+  DEAN: [
     {
-      group: 'Overview',
+      group: 'Dean Overview',
       items: [
-        { label: 'Admin Dashboard', to: '/admin', icon: <LayoutDashboard className="w-4 h-4" /> },
-        { label: 'Interactive Floor Map', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
+        { label: 'Dean Dashboard', to: '/admin', icon: <LayoutDashboard className="w-4 h-4" /> },
+        { label: 'ALHC Floor Map', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
         { label: 'Analytics & Reports', to: '/admin/analytics', icon: <BarChart3 className="w-4 h-4" /> },
       ],
     },
@@ -57,11 +57,29 @@ const ROLE_NAV: Record<UserRole, { group: string; items: NavItem[] }[]> = {
       ],
     },
     {
-      group: 'Maintenance & People',
+      group: 'Complaints & Directory',
       items: [
-        { label: 'Complaints', to: '/admin/maintenance', icon: <Wrench className="w-4 h-4" /> },
+        { label: 'All Dept Complaints', to: '/admin/maintenance', icon: <Wrench className="w-4 h-4" /> },
         { label: 'Staff & Allocation', to: '/admin/staff', icon: <UserCheck className="w-4 h-4" /> },
-        { label: 'User Management', to: '/admin/users', icon: <Users className="w-4 h-4" /> },
+        { label: 'Students & Users', to: '/admin/users', icon: <Users className="w-4 h-4" /> },
+      ],
+    },
+  ],
+  HOD: [
+    {
+      group: 'Department HOD',
+      items: [
+        { label: 'HOD Dashboard', to: '/admin', icon: <LayoutDashboard className="w-4 h-4" /> },
+        { label: 'Dept Complaints', to: '/admin/maintenance', icon: <Wrench className="w-4 h-4" /> },
+        { label: 'ALHC Floor Map', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: 'Bookings & Staff',
+      items: [
+        { label: 'All Bookings', to: '/admin/bookings', icon: <CalendarCheck className="w-4 h-4" /> },
+        { label: 'Staff & Allocation', to: '/admin/staff', icon: <UserCheck className="w-4 h-4" /> },
+        { label: 'Book a Classroom', to: '/faculty/book', icon: <PlusCircle className="w-4 h-4" /> },
       ],
     },
   ],
@@ -137,7 +155,8 @@ export const AppShell: React.FC = () => {
   const handleRoleQuickSwitch = (role: UserRole) => {
     loginAsRole(role);
     const home: Record<UserRole, string> = {
-      ADMIN: '/admin',
+      DEAN: '/admin',
+      HOD: '/admin',
       FACULTY: '/faculty',
       STUDENT: '/student',
       MAINTENANCE_STAFF: '/staff',
@@ -279,7 +298,8 @@ export const AppShell: React.FC = () => {
                     {user.fullName}
                   </span>
                   <span className="text-[11px] text-accent-teal font-medium truncate">
-                    {user.role.replace('_', ' ')}
+                    {user.role === 'MAINTENANCE_STAFF' ? 'STAFF (REPAIRS)' : user.role}
+                    {user.departmentCode ? ` • ${user.departmentCode}` : ''}
                   </span>
                 </div>
               )}
@@ -325,7 +345,7 @@ export const AppShell: React.FC = () => {
               <span className="text-[11px] text-secondary-text dark:text-dark-on-surface-variant px-1">
                 Demo Role:
               </span>
-              {(['ADMIN', 'FACULTY', 'MAINTENANCE_STAFF', 'STUDENT'] as UserRole[]).map((r) => (
+              {(['DEAN', 'HOD', 'FACULTY', 'MAINTENANCE_STAFF', 'STUDENT'] as UserRole[]).map((r) => (
                 <button
                   key={r}
                   type="button"
@@ -336,7 +356,11 @@ export const AppShell: React.FC = () => {
                       : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface dark:hover:bg-dark-surface'
                   }`}
                 >
-                  {r === 'MAINTENANCE_STAFF' ? 'Staff' : r.charAt(0) + r.slice(1).toLowerCase()}
+                  {r === 'MAINTENANCE_STAFF'
+                    ? 'Staff'
+                    : r === 'DEAN' || r === 'HOD'
+                    ? r
+                    : r.charAt(0) + r.slice(1).toLowerCase()}
                 </button>
               ))}
             </div>

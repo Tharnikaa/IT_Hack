@@ -177,6 +177,8 @@ export const ReportIssuePage: React.FC = () => {
     const issue = createIssue({
       reportedById: user.id,
       reportedByName: user.fullName,
+      reporterRole: user.role,
+      reporterDepartmentCode: user.departmentCode || 'IT',
       buildingId: derivedBuildingId,
       floorId: derivedFloorId,
       classroomId: locationType === 'CLASSROOM' ? classroomId : undefined,
@@ -188,7 +190,7 @@ export const ReportIssuePage: React.FC = () => {
       description,
       images,
     });
-    setCreatedComplaintId(issue.complaintId);
+    setCreatedComplaintId(`${issue.complaintId}|${issue.routedToHodName || ''}|${issue.reporterDepartmentCode || ''}`);
   };
 
   if (createdComplaintId) {
@@ -201,9 +203,11 @@ export const ReportIssuePage: React.FC = () => {
         <p className="text-body-sm text-secondary-text">
           Your Complaint ID is{' '}
           <span className="font-mono font-semibold text-primary-navy dark:text-dark-primary">
-            {createdComplaintId}
+            {createdComplaintId.split('|')[0]}
           </span>
-          . Maintenance staff will be notified automatically.
+          . Routed to{' '}
+          <strong>{createdComplaintId.split('|')[1] || 'Department HOD'}</strong> (
+          {createdComplaintId.split('|')[2] || 'Dept'} HOD) and visible to the Dean.
         </p>
         <div className="flex justify-center gap-3 pt-2">
           <button
@@ -404,7 +408,7 @@ export const MyReportedIssuesPage: React.FC = () => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const filtered = issues
-    .filter((i) => i.reportedById === user?.id || user?.role === 'ADMIN')
+    .filter((i) => i.reportedById === user?.id || user?.role === 'DEAN')
     .filter(
       (i) =>
         !search ||

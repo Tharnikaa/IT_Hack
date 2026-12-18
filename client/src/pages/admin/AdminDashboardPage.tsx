@@ -21,6 +21,7 @@ import {
   Cell,
 } from 'recharts';
 import { useData } from '../../context/DataContext';
+import { useAuth } from '../../context/AuthContext';
 import { KpiCard } from '../../components/KpiCard';
 import {
   BookingStatusBadge,
@@ -32,18 +33,26 @@ import { TODAY } from '../../data/mockData';
 const PIE_COLORS = ['#142D4E', '#2A9D8F', '#E9B949', '#E05252', '#8B95A5'];
 
 export const AdminDashboardPage: React.FC = () => {
+  const { user } = useAuth();
   const {
     buildings,
     classrooms,
     bookings,
     issues,
+    users,
     getLiveRoomStatus,
     updateBookingStatus,
   } = useData();
 
+  const isHod = user?.role === 'HOD';
+  const scopedIssues = isHod
+    ? issues.filter((i) => i.reporterDepartmentCode === user?.departmentCode)
+    : issues;
+  const totalStudents = users.filter((u) => u.role === 'STUDENT').length;
+
   const availableNow = classrooms.filter((c) => getLiveRoomStatus(c, TODAY) === 'AVAILABLE').length;
-  const openIssues = issues.filter((i) => i.status !== 'CLOSED' && i.status !== 'RESOLVED').length;
-  const criticalIssues = issues.filter((i) => i.priority === 'CRITICAL' && i.status !== 'CLOSED').length;
+  const openIssues = scopedIssues.filter((i) => i.status !== 'CLOSED' && i.status !== 'RESOLVED').length;
+  const criticalIssues = scopedIssues.filter((i) => i.priority === 'CRITICAL' && i.status !== 'CLOSED').length;
   const pendingBookings = bookings.filter((b) => b.status === 'PENDING_APPROVAL');
 
   const buildingChartData = buildings.map((b) => {
@@ -60,7 +69,7 @@ export const AdminDashboardPage: React.FC = () => {
   });
 
   const categoryCounts: Record<string, number> = {};
-  issues.forEach((i) => {
+  scopedIssues.forEach((i) => {
     const label = i.category.replace(/_/g, ' ');
     categoryCounts[label] = (categoryCounts[label] || 0) + 1;
   });
@@ -70,9 +79,15 @@ export const AdminDashboardPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-headline-lg font-semibold">Admin Operations Dashboard</h1>
+          <h1 className="text-headline-lg font-semibold">
+            {isHod
+              ? `HOD Dashboard — ${user?.department} (${user?.departmentCode})`
+              : `Dean Executive Dashboard — ${user?.fullName || 'Dr. Jayashree'}`}
+          </h1>
           <p className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant mt-0.5">
-            Real-time overview of MIT Campus classrooms, reservations, and maintenance SLAs.
+            {isHod
+              ? `Viewing classroom issues routed from ${user?.departmentCode} students & faculty.`
+              : `Campus-wide oversight across all 9 MIT departments (${totalStudents} enrolled students).`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -242,7 +257,7 @@ export const AdminDashboardPage: React.FC = () => {
             </Link>
           </div>
           <div className="space-y-3">
-            {issues.slice(0, 4).map((iss) => (
+            {scopedIssues.slice(0, 4).map((iss) => (
               <div
                 key={iss.id}
                 className="p-3 rounded-DEFAULT border border-light-outline dark:border-dark-outline flex items-center justify-between gap-3"

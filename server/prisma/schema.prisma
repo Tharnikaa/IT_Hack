@@ -1,0 +1,396 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  ADMIN
+  FACULTY
+  MAINTENANCE_STAFF
+  STUDENT
+}
+
+enum RoomType {
+  LECTURE_HALL
+  LAB
+  SEMINAR_ROOM
+  AUDITORIUM
+}
+
+enum ClassroomStatus {
+  ACTIVE
+  UNDER_MAINTENANCE
+}
+
+enum MaintenanceSource {
+  MANUAL
+  ISSUE
+}
+
+enum BookingStatus {
+  PENDING_APPROVAL
+  CONFIRMED
+  REJECTED
+  CANCELLED
+  COMPLETED
+}
+
+enum IssueLocationType {
+  CLASSROOM
+  CORRIDOR
+  WASHROOM
+  STAIRS_LIFT
+  OUTDOOR
+  OTHER
+}
+
+enum IssueCategory {
+  PROJECTOR_SMART_BOARD
+  ELECTRICAL
+  FURNITURE_SHORTAGE
+  FURNITURE_DEFECT
+  CLEANING
+  OTHER
+  PLUMBING
+  AIR_CONDITIONING
+  INTERNET_NETWORK
+}
+
+enum IssuePriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IssueStatus {
+  PENDING
+  ASSIGNED
+  IN_PROGRESS
+  ON_HOLD
+  RESOLVED
+  CLOSED
+  REJECTED
+}
+
+enum IssueImageType {
+  REPORTED
+  REPAIR_COMPLETED
+}
+
+enum AssignmentStatus {
+  ASSIGNED
+  ACCEPTED
+  ON_HOLD
+  COMPLETED
+  DECLINED
+  REASSIGNED
+}
+
+enum NotificationType {
+  BOOKING_REQUESTED
+  BOOKING_CONFIRMED
+  BOOKING_REJECTED
+  BOOKING_CANCELLED
+  BOOKING_CONFLICT
+  ISSUE_CREATED
+  ISSUE_ASSIGNED
+  ASSIGNMENT_DECLINED
+  ISSUE_STATUS_UPDATED
+  ISSUE_RESOLVED
+  ISSUE_REOPENED
+  ISSUE_OVERDUE
+  ISSUE_UNASSIGNED_ALERT
+}
+
+enum NotificationRefType {
+  BOOKING
+  ISSUE
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  fullName     String   @map("full_name") @db.VarChar(255)
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole @default(STUDENT)
+  department   String?  @db.VarChar(120)
+  phone        String?  @db.VarChar(40)
+  isActive     Boolean  @default(true) @map("is_active")
+  tokenVersion Int      @default(0) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  bookingsCreated   Booking[]            @relation("BookingUser")
+  bookingsApproved  Booking[]            @relation("BookingApprover")
+  bookingsCancelled Booking[]            @relation("BookingCanceller")
+  issuesReported    MaintenanceIssue[]   @relation("IssueReporter")
+  staffProfile      MaintenanceStaff?
+  notifications     Notification[]
+  staffAssignments  StaffAssignment[]    @relation("AssignedByUser")
+  issueImages       IssueImage[]
+  statusChanges     IssueStatusHistory[]
+
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+model Building {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String    @db.VarChar(255)
+  code        String    @db.VarChar(50)
+  blockName   String?   @map("block_name") @db.VarChar(120)
+  description String?   @db.Text
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  floors            Floor[]
+  maintenanceIssues MaintenanceIssue[]
+
+  @@map("buildings")
+}
+
+model Floor {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  buildingId   String    @map("building_id") @db.Uuid
+  floorNumber  Int       @map("floor_number")
+  floorName    String    @map("floor_name") @db.VarChar(120)
+  layoutWidth  Int       @default(1000) @map("layout_width")
+  layoutHeight Int       @default(600) @map("layout_height")
+  layoutJson   Json?     @map("layout_json") @db.JsonB
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz
+
+  building          Building           @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  classrooms        Classroom[]
+  maintenanceIssues MaintenanceIssue[]
+
+  @@map("floors")
+}
+
+model Classroom {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roomCode          String             @map("room_code") @db.VarChar(50)
+  roomNumber        String             @map("room_number") @db.VarChar(50)
+  floorId           String             @map("floor_id") @db.Uuid
+  seatingCapacity   Int                @map("seating_capacity")
+  roomType          RoomType           @map("room_type")
+  status            ClassroomStatus    @default(ACTIVE)
+  maintenanceSource MaintenanceSource? @map("maintenance_source")
+  maintenanceUntil  DateTime?          @map("maintenance_until") @db.Date
+  photoUrls         String[]           @default([]) @map("photo_urls")
+  mapX              Int?               @map("map_x")
+  mapY              Int?               @map("map_y")
+  mapWidth          Int?               @map("map_width")
+  mapHeight         Int?               @map("map_height")
+  deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  floor             Floor                @relation(fields: [floorId], references: [id], onDelete: Restrict)
+  facilities        ClassroomFacility[]
+  bookings          Booking[]
+  maintenanceIssues MaintenanceIssue[]
+
+  @@index([floorId, status])
+  @@index([seatingCapacity])
+  @@map("classrooms")
+}
+
+model Facility {
+  id   String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name String  @unique @db.VarChar(120)
+  icon String? @db.VarChar(80)
+
+  classrooms ClassroomFacility[]
+
+  @@map("facilities")
+}
+
+model ClassroomFacility {
+  id            String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  classroomId   String  @map("classroom_id") @db.Uuid
+  facilityId    String  @map("facility_id") @db.Uuid
+  quantity      Int     @default(1)
+  isOperational Boolean @default(true) @map("is_operational")
+
+  classroom         Classroom          @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  facility          Facility           @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  maintenanceIssues MaintenanceIssue[]
+
+  @@unique([classroomId, facilityId])
+  @@map("classroom_facilities")
+}
+
+model Booking {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  classroomId        String        @map("classroom_id") @db.Uuid
+  userId             String        @map("user_id") @db.Uuid
+  title              String        @db.VarChar(255)
+  purpose            String?       @db.Text
+  expectedAttendees  Int?          @map("expected_attendees")
+  bookingDate        DateTime      @map("booking_date") @db.Date
+  startTime          DateTime      @map("start_time") @db.Time(0)
+  endTime            DateTime      @map("end_time") @db.Time(0)
+  status             BookingStatus @default(CONFIRMED)
+  idempotencyKey     String?       @map("idempotency_key") @db.VarChar(128)
+  approvedBy         String?       @map("approved_by") @db.Uuid
+  rejectionReason    String?       @map("rejection_reason") @db.Text
+  cancelledBy        String?       @map("cancelled_by") @db.Uuid
+  cancellationReason String?       @map("cancellation_reason") @db.Text
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Restrict)
+  user      User      @relation("BookingUser", fields: [userId], references: [id], onDelete: Restrict)
+  approver  User?     @relation("BookingApprover", fields: [approvedBy], references: [id], onDelete: Restrict)
+  canceller User?     @relation("BookingCanceller", fields: [cancelledBy], references: [id], onDelete: Restrict)
+
+  @@unique([userId, idempotencyKey])
+  @@index([classroomId, bookingDate, status])
+  @@index([userId, bookingDate])
+  @@map("bookings")
+}
+
+model MaintenanceIssue {
+  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  complaintId         String            @unique @map("complaint_id") @db.VarChar(32)
+  reportedBy          String            @map("reported_by") @db.Uuid
+  buildingId          String            @map("building_id") @db.Uuid
+  floorId             String?           @map("floor_id") @db.Uuid
+  classroomId         String?           @map("classroom_id") @db.Uuid
+  locationType        IssueLocationType @map("location_type")
+  locationDescription String?           @map("location_description") @db.VarChar(255)
+  classroomFacilityId String?           @map("classroom_facility_id") @db.Uuid
+  duplicateOf         String?           @map("duplicate_of") @db.Uuid
+  category            IssueCategory
+  aiPredictedCategory IssueCategory?    @map("ai_predicted_category")
+  aiConfidence        Float?            @map("ai_confidence")
+  aiSummary           String?           @map("ai_summary") @db.Text
+  priority            IssuePriority
+  isSafetyHazard      Boolean           @default(false) @map("is_safety_hazard")
+  makesRoomUnusable   Boolean           @default(false) @map("makes_room_unusable")
+  roomBlocked         Boolean           @default(false) @map("room_blocked")
+  unassignedAlertAt   DateTime?         @map("unassigned_alert_at") @db.Timestamptz
+  status              IssueStatus       @default(PENDING)
+  description         String            @db.Text
+  resolutionNotes     String?           @map("resolution_notes") @db.Text
+  resolvedAt          DateTime?         @map("resolved_at") @db.Timestamptz
+  closedAt            DateTime?         @map("closed_at") @db.Timestamptz
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  reporter          User                  @relation("IssueReporter", fields: [reportedBy], references: [id], onDelete: Restrict)
+  building          Building              @relation(fields: [buildingId], references: [id], onDelete: Restrict)
+  floor             Floor?                @relation(fields: [floorId], references: [id], onDelete: Restrict)
+  classroom         Classroom?            @relation(fields: [classroomId], references: [id], onDelete: Restrict)
+  classroomFacility ClassroomFacility?    @relation(fields: [classroomFacilityId], references: [id], onDelete: Restrict)
+  parentIssue       MaintenanceIssue?     @relation("IssueDuplicates", fields: [duplicateOf], references: [id], onDelete: SetNull)
+  duplicates        MaintenanceIssue[]    @relation("IssueDuplicates")
+  images            IssueImage[]
+  statusHistory     IssueStatusHistory[]
+  assignments       StaffAssignment[]
+
+  @@index([complaintId])
+  @@index([status])
+  @@index([priority])
+  @@index([category])
+  @@index([createdAt])
+  @@index([classroomId])
+  @@index([classroomId, category, createdAt])
+  @@map("maintenance_issues")
+}
+
+model IssueImage {
+  id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  issueId    String         @map("issue_id") @db.Uuid
+  imageUrl   String         @map("image_url") @db.VarChar(500)
+  imageType  IssueImageType @map("image_type")
+  uploadedBy String         @map("uploaded_by") @db.Uuid
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  issue    MaintenanceIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  uploader User             @relation(fields: [uploadedBy], references: [id], onDelete: Restrict)
+
+  @@map("issue_images")
+}
+
+model IssueStatusHistory {
+  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  issueId    String       @map("issue_id") @db.Uuid
+  fromStatus IssueStatus? @map("from_status")
+  toStatus   IssueStatus  @map("to_status")
+  changedBy  String       @map("changed_by") @db.Uuid
+  note       String?      @db.Text
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  issue MaintenanceIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  actor User             @relation(fields: [changedBy], references: [id], onDelete: Restrict)
+
+  @@index([issueId, createdAt])
+  @@map("issue_status_history")
+}
+
+model MaintenanceStaff {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String          @unique @map("user_id") @db.Uuid
+  specializations IssueCategory[] @default([])
+  isAvailable     Boolean         @default(true) @map("is_available")
+  maxActiveTasks  Int             @default(5) @map("max_active_tasks")
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments StaffAssignment[]
+
+  @@map("maintenance_staff")
+}
+
+model StaffAssignment {
+  id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  issueId           String           @map("issue_id") @db.Uuid
+  staffId           String           @map("staff_id") @db.Uuid
+  assignedBy        String           @map("assigned_by") @db.Uuid
+  deadline          DateTime         @db.Timestamptz
+  acceptedAt        DateTime?        @map("accepted_at") @db.Timestamptz
+  declineReason     String?          @map("decline_reason") @db.Text
+  overdueNotifiedAt DateTime?        @map("overdue_notified_at") @db.Timestamptz
+  assignmentStatus  AssignmentStatus @default(ASSIGNED) @map("assignment_status")
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  issue      MaintenanceIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  staff      MaintenanceStaff @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  assigner   User             @relation("AssignedByUser", fields: [assignedBy], references: [id], onDelete: Restrict)
+
+  @@index([staffId, assignmentStatus])
+  @@index([issueId])
+  @@map("staff_assignments")
+}
+
+model Notification {
+  id            String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String               @map("user_id") @db.Uuid
+  type          NotificationType
+  title         String               @db.VarChar(255)
+  message       String               @db.Text
+  referenceType NotificationRefType? @map("reference_type")
+  referenceId   String?              @map("reference_id") @db.Uuid
+  isRead        Boolean              @default(false) @map("is_read")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model ComplaintCounter {
+  year      Int @id
+  lastValue Int @map("last_value")
+
+  @@map("complaint_counters")
+}

@@ -13,43 +13,81 @@ import {
   Wrench,
   BookOpen,
   CheckCircle2,
+  Crown,
+  Hash,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { UserRole } from '../../types';
+import { DepartmentCode, UserRole } from '../../types';
+import { INITIAL_USERS, MIT_DEPARTMENTS } from '../../data/mockData';
 
 const ROLE_HOME: Record<UserRole, string> = {
-  ADMIN: '/admin',
+  DEAN: '/admin',
+  HOD: '/admin',
   FACULTY: '/faculty',
   MAINTENANCE_STAFF: '/staff',
   STUDENT: '/student',
 };
 
+const ROLE_OPTIONS: Array<{
+  role: UserRole;
+  label: string;
+  desc: string;
+  icon: React.ReactNode;
+}> = [
+  { role: 'DEAN', label: 'Dean', desc: 'Campus-wide oversight', icon: <Crown className="w-4 h-4 text-accent-teal" /> },
+  { role: 'HOD', label: 'HOD', desc: 'Department head', icon: <ShieldCheck className="w-4 h-4 text-primary-navy dark:text-dark-primary" /> },
+  { role: 'FACULTY', label: 'Faculty', desc: 'Lectures & bookings', icon: <BookOpen className="w-4 h-4 text-accent-teal" /> },
+  { role: 'MAINTENANCE_STAFF', label: 'Staff (Repairs)', desc: 'Task resolution', icon: <Wrench className="w-4 h-4 text-reserved" /> },
+  { role: 'STUDENT', label: 'Student', desc: 'Reg. No. sign-in', icon: <GraduationCap className="w-4 h-4 text-available" /> },
+];
+
 export const LoginPage: React.FC = () => {
-  const { login, loginAsRole } = useAuth();
+  const { loginWithCredentials, loginStudentByRegNumber, loginAsRole } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('admin@campus360.edu');
+
+  const [selectedRole, setSelectedRole] = useState<UserRole>('DEAN');
+  const [username, setUsername] = useState('dean.jayashree');
   const [password, setPassword] = useState('••••••••');
+  const [regNumber, setRegNumber] = useState('2023506001');
+  const [studentDept, setStudentDept] = useState<DepartmentCode>('IT');
   const [error, setError] = useState('');
+
+  const handleSelectRole = (role: UserRole) => {
+    setSelectedRole(role);
+    setError('');
+    const sample = INITIAL_USERS.find((u) => u.role === role);
+    if (role === 'STUDENT') {
+      setRegNumber(sample?.regNumber || '2023506001');
+      setStudentDept(sample?.departmentCode || 'IT');
+    } else {
+      setUsername(sample?.username || '');
+      setPassword('••••••••');
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = login(email, password);
-    if (!res.ok) {
-      setError(res.error || 'Login failed');
+    setError('');
+
+    if (selectedRole === 'STUDENT') {
+      const res = loginStudentByRegNumber(regNumber, studentDept);
+      if (!res.ok) {
+        setError(res.error || 'Invalid registration number.');
+        return;
+      }
+      navigate('/student');
       return;
     }
-    const lower = email.toLowerCase();
-    if (lower.includes('meera') || lower.includes('karthik')) navigate('/faculty');
-    else if (lower.includes('rajeshwari') || lower.includes('senthil') || lower.includes('murugan'))
-      navigate('/staff');
-    else if (lower.includes('jeyram') || lower.includes('ananya')) navigate('/student');
-    else navigate('/admin');
+
+    const res = loginWithCredentials(selectedRole, username, password);
+    if (!res.ok) {
+      setError(res.error || 'Invalid username or password.');
+      return;
+    }
+    navigate(ROLE_HOME[selectedRole]);
   };
 
-  const quickLogin = (role: UserRole) => {
-    loginAsRole(role);
-    navigate(ROLE_HOME[role]);
-  };
+  const demoUsersForRole = INITIAL_USERS.filter((u) => u.role === selectedRole);
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-background dark:bg-dark-background">
@@ -61,48 +99,80 @@ export const LoginPage: React.FC = () => {
           </div>
           <div>
             <div className="font-title text-headline-md font-semibold leading-none">Campus360</div>
-            <div className="text-label-sm text-white/70 mt-1">MIT Smart Campus Operations</div>
+            <div className="text-label-sm text-white/70 mt-1">
+              Madras Institute of Technology, Anna University
+            </div>
           </div>
         </div>
 
         <div className="my-12 lg:my-0">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent-teal/20 text-accent-teal text-label-sm font-medium mb-4">
-            Real-Time Campus Platform
+            Role-Routed Campus Operations
           </span>
           <h1 className="text-display-lg font-semibold tracking-tight text-white mb-4">
-            Unified Classroom Availability &amp; Maintenance Operations.
+            Unified Classroom &amp; Department Maintenance Portal.
           </h1>
           <p className="text-body-md text-white/75 leading-relaxed">
-            Explore live floor maps, reserve smart classrooms without conflicts, and track
-            AI-classified maintenance workflows from report to resolution.
+            Department-scoped issue routing to Heads of Departments, campus-wide Dean oversight,
+            and instant student sign-in via Registration Number.
           </p>
         </div>
 
         <div className="grid grid-cols-3 gap-4 pt-6 border-t border-white/10 text-body-sm">
           <div>
-            <div className="text-headline-md font-semibold text-white">12+</div>
-            <div className="text-white/60 text-label-sm">Smart Rooms</div>
+            <div className="text-headline-md font-semibold text-white">9 Depts</div>
+            <div className="text-white/60 text-label-sm">MIT HOD Routing</div>
           </div>
           <div>
-            <div className="text-headline-md font-semibold text-accent-teal">99.9%</div>
-            <div className="text-white/60 text-label-sm">Conflict-Free</div>
+            <div className="text-headline-md font-semibold text-accent-teal">28 Rooms</div>
+            <div className="text-white/60 text-label-sm">ALHC Floor Map</div>
           </div>
           <div>
-            <div className="text-headline-md font-semibold text-white">4 Roles</div>
-            <div className="text-white/60 text-label-sm">Unified Portal</div>
+            <div className="text-headline-md font-semibold text-white">5 Roles</div>
+            <div className="text-white/60 text-label-sm">Criteria Auth</div>
           </div>
         </div>
       </div>
 
       {/* Right Login Form */}
-      <div className="flex-1 flex items-center justify-center p-6 lg:p-12">
-        <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-8">
+      <div className="flex-1 flex items-center justify-center p-6 lg:p-10">
+        <div className="w-full max-w-lg bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-7">
           <h2 className="text-headline-lg font-semibold text-light-on-surface dark:text-dark-on-surface">
             Sign in to Campus360
           </h2>
-          <p className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant mt-1 mb-6">
-            Enter your institutional email or use a one-click demo role below.
+          <p className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant mt-1 mb-5">
+            Select your login role criteria to continue.
           </p>
+
+          {/* Step 1: Role Criteria Selection */}
+          <div className="mb-5">
+            <label className="block text-label-sm font-semibold uppercase tracking-wider text-secondary-text mb-2">
+              1. Select Login Role Criteria
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {ROLE_OPTIONS.map((opt) => {
+                const active = selectedRole === opt.role;
+                return (
+                  <button
+                    key={opt.role}
+                    type="button"
+                    onClick={() => handleSelectRole(opt.role)}
+                    className={`p-2.5 rounded-DEFAULT border text-left transition-all ${
+                      active
+                        ? 'border-accent-teal bg-light-teal/50 dark:bg-accent-teal/15'
+                        : 'border-light-outline dark:border-dark-outline bg-light-surface-container-low dark:bg-dark-surface-container-low hover:border-accent-teal/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-medium text-body-sm">
+                      {opt.icon}
+                      <span>{opt.label}</span>
+                    </div>
+                    <div className="text-[11px] text-secondary-text mt-0.5">{opt.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {error && (
             <div className="mb-4 p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 text-body-sm">
@@ -110,107 +180,124 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
+          {/* Step 2: Conditional Auth Fields */}
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-label-lg font-medium mb-1.5">Institutional Email</label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md focus:border-accent-teal focus:ring-accent-teal"
-                  placeholder="you@campus360.edu"
-                />
-              </div>
-            </div>
+            {selectedRole === 'STUDENT' ? (
+              <>
+                <div>
+                  <label className="block text-label-lg font-medium mb-1.5">
+                    Registration Number (No Password Required)
+                  </label>
+                  <div className="relative">
+                    <Hash className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={regNumber}
+                      onChange={(e) => setRegNumber(e.target.value)}
+                      placeholder="e.g., 2023506001"
+                      className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md font-mono"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-label-lg font-medium mb-1.5">Department</label>
+                  <select
+                    value={studentDept}
+                    onChange={(e) => setStudentDept(e.target.value as DepartmentCode)}
+                    className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+                  >
+                    {MIT_DEPARTMENTS.map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.code} — {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-label-lg font-medium mb-1.5">
+                    Username or Institutional Email
+                  </label>
+                  <div className="relative">
+                    <UserIcon className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="e.g., hod.it or dean.jayashree"
+                      className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
+                    />
+                  </div>
+                </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-label-lg font-medium">Password</label>
-                <Link to="/forgot-password" className="text-label-sm text-accent-teal hover:underline">
-                  Forgot password?
-                </Link>
-              </div>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md focus:border-accent-teal focus:ring-accent-teal"
-                />
-              </div>
-            </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-label-lg font-medium">Password</label>
+                    <Link to="/forgot-password" className="text-label-sm text-accent-teal hover:underline">
+                      Forgot password?
+                    </Link>
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <button
               type="submit"
               className="w-full py-2.5 px-4 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white font-medium text-body-md flex items-center justify-center gap-2 transition-colors"
             >
-              <span>Sign In</span>
+              <span>
+                {selectedRole === 'STUDENT'
+                  ? 'Sign In with Registration Number'
+                  : `Sign In as ${ROLE_OPTIONS.find((r) => r.role === selectedRole)?.label}`}
+              </span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
 
-          {/* One-Click Demo Roles */}
-          <div className="mt-6 pt-6 border-t border-light-outline dark:border-dark-outline">
-            <div className="text-label-sm font-medium text-secondary-text dark:text-dark-on-surface-variant mb-3">
-              Instant Demo Access (4 Roles)
+          {/* Quick Demo Accounts for Selected Role */}
+          <div className="mt-5 pt-4 border-t border-light-outline dark:border-dark-outline">
+            <div className="text-label-sm font-medium text-secondary-text mb-2">
+              Quick Demo Accounts ({ROLE_OPTIONS.find((r) => r.role === selectedRole)?.label}):
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => quickLogin('ADMIN')}
-                className="flex items-center gap-2 p-2.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal bg-light-surface-container-low dark:bg-dark-surface-container text-left transition-colors"
-              >
-                <ShieldCheck className="w-4 h-4 text-primary-navy dark:text-dark-primary shrink-0" />
-                <div>
-                  <div className="text-label-lg font-medium">Admin</div>
-                  <div className="text-[11px] text-secondary-text">Full Control</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => quickLogin('FACULTY')}
-                className="flex items-center gap-2 p-2.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal bg-light-surface-container-low dark:bg-dark-surface-container text-left transition-colors"
-              >
-                <BookOpen className="w-4 h-4 text-accent-teal shrink-0" />
-                <div>
-                  <div className="text-label-lg font-medium">Faculty</div>
-                  <div className="text-[11px] text-secondary-text">Book Rooms</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => quickLogin('MAINTENANCE_STAFF')}
-                className="flex items-center gap-2 p-2.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal bg-light-surface-container-low dark:bg-dark-surface-container text-left transition-colors"
-              >
-                <Wrench className="w-4 h-4 text-reserved shrink-0" />
-                <div>
-                  <div className="text-label-lg font-medium">Staff</div>
-                  <div className="text-[11px] text-secondary-text">Repairs</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => quickLogin('STUDENT')}
-                className="flex items-center gap-2 p-2.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline hover:border-accent-teal bg-light-surface-container-low dark:bg-dark-surface-container text-left transition-colors"
-              >
-                <GraduationCap className="w-4 h-4 text-available shrink-0" />
-                <div>
-                  <div className="text-label-lg font-medium">Student</div>
-                  <div className="text-[11px] text-secondary-text">Report Issues</div>
-                </div>
-              </button>
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+              {demoUsersForRole.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => {
+                    loginAsRole(u.role, u.departmentCode);
+                    navigate(ROLE_HOME[u.role]);
+                  }}
+                  className="px-2.5 py-1 rounded-DEFAULT border border-light-outline dark:border-dark-outline bg-light-surface-container-low dark:bg-dark-surface-container text-[11px] hover:border-accent-teal transition-colors"
+                >
+                  <span className="font-semibold">{u.fullName}</span>
+                  {u.departmentCode && (
+                    <span className="text-accent-teal ml-1">({u.departmentCode})</span>
+                  )}
+                  {u.regNumber && <span className="font-mono ml-1 text-secondary-text">#{u.regNumber}</span>}
+                </button>
+              ))}
             </div>
           </div>
 
-          <p className="text-center text-body-sm text-secondary-text mt-6">
+          <p className="text-center text-body-sm text-secondary-text mt-4">
             New student?{' '}
             <Link to="/register" className="text-accent-teal font-medium hover:underline">
-              Create an account
+              Register with Reg. No.
             </Link>
           </p>
         </div>
@@ -223,13 +310,14 @@ export const RegisterPage: React.FC = () => {
   const { register } = useAuth();
   const navigate = useNavigate();
   const [fullName, setFullName] = useState('');
+  const [regNumber, setRegNumber] = useState('');
   const [email, setEmail] = useState('');
-  const [department, setDepartment] = useState('B.Tech Information Technology');
+  const [departmentCode, setDepartmentCode] = useState<DepartmentCode>('IT');
   const [phone, setPhone] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    register({ fullName, email, department, phone });
+    register({ fullName, email, regNumber, departmentCode, phone });
     navigate('/student');
   };
 
@@ -242,9 +330,9 @@ export const RegisterPage: React.FC = () => {
           </div>
           <span className="font-title text-title-md font-semibold">Campus360</span>
         </div>
-        <h1 className="text-headline-lg font-semibold">Create Student Account</h1>
+        <h1 className="text-headline-lg font-semibold">Student Registration</h1>
         <p className="text-body-sm text-secondary-text mt-1 mb-6">
-          Public registration provisions a Student portal account.
+          Register your MIT department and Registration Number.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -263,7 +351,21 @@ export const RegisterPage: React.FC = () => {
             </div>
           </div>
           <div>
-            <label className="block text-label-lg font-medium mb-1">Campus Email</label>
+            <label className="block text-label-lg font-medium mb-1">Registration Number</label>
+            <div className="relative">
+              <Hash className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                required
+                value={regNumber}
+                onChange={(e) => setRegNumber(e.target.value)}
+                placeholder="e.g., 2023506045"
+                className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md font-mono"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-label-lg font-medium mb-1">MIT Email</label>
             <div className="relative">
               <Mail className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -271,7 +373,7 @@ export const RegisterPage: React.FC = () => {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="priya.d@campus360.edu"
+                placeholder="priya.d@mitindia.edu"
                 className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
               />
             </div>
@@ -280,12 +382,17 @@ export const RegisterPage: React.FC = () => {
             <label className="block text-label-lg font-medium mb-1">Department</label>
             <div className="relative">
               <Building2 className="w-4 h-4 text-secondary-text absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
-              />
+              <select
+                value={departmentCode}
+                onChange={(e) => setDepartmentCode(e.target.value as DepartmentCode)}
+                className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+              >
+                {MIT_DEPARTMENTS.map((d) => (
+                  <option key={d.code} value={d.code}>
+                    {d.code} — {d.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
           <div>
@@ -311,7 +418,7 @@ export const RegisterPage: React.FC = () => {
         </form>
 
         <p className="text-center text-body-sm text-secondary-text mt-6">
-          Already have an account?{' '}
+          Already registered?{' '}
           <Link to="/login" className="text-accent-teal font-medium hover:underline">
             Sign in
           </Link>
@@ -355,7 +462,7 @@ export const ForgotPasswordPage: React.FC = () => {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@campus360.edu"
+                placeholder="you@mitindia.edu"
                 className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-md"
               />
             </div>

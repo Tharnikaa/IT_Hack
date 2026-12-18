@@ -11,28 +11,34 @@ import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { IssuePriority, IssueStatus, MaintenanceIssue } from '../../types';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
+import { MIT_DEPARTMENTS } from '../../data/mockData';
 
 export const AdminMaintenancePage: React.FC = () => {
   const { issues, staff, assignStaffToIssue, updateIssueStatus } = useData();
   const { user } = useAuth();
 
+  const isHod = user?.role === 'HOD';
   const [search, setSearch] = useState('');
+  const [deptFilter, setDeptFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<IssueStatus | 'ALL'>('ALL');
   const [priorityFilter, setPriorityFilter] = useState<IssuePriority | 'ALL'>('ALL');
   const [selectedIssue, setSelectedIssue] = useState<MaintenanceIssue | null>(null);
   const [assignStaffId, setAssignStaffId] = useState(staff[0]?.id || '');
 
-  const filtered = issues.filter((iss) => {
-    const matchStatus = statusFilter === 'ALL' || iss.status === statusFilter;
-    const matchPrio = priorityFilter === 'ALL' || iss.priority === priorityFilter;
-    const q = search.toLowerCase();
-    const matchSearch =
-      !q ||
-      iss.complaintId.toLowerCase().includes(q) ||
-      iss.locationDescription.toLowerCase().includes(q) ||
-      iss.description.toLowerCase().includes(q);
-    return matchStatus && matchPrio && matchSearch;
-  });
+  const filtered = issues
+    .filter((iss) => (isHod ? iss.reporterDepartmentCode === user?.departmentCode : true))
+    .filter((iss) => (deptFilter === 'ALL' ? true : iss.reporterDepartmentCode === deptFilter))
+    .filter((iss) => {
+      const matchStatus = statusFilter === 'ALL' || iss.status === statusFilter;
+      const matchPrio = priorityFilter === 'ALL' || iss.priority === priorityFilter;
+      const q = search.toLowerCase();
+      const matchSearch =
+        !q ||
+        iss.complaintId.toLowerCase().includes(q) ||
+        iss.locationDescription.toLowerCase().includes(q) ||
+        iss.description.toLowerCase().includes(q);
+      return matchStatus && matchPrio && matchSearch;
+    });
 
   const activeIssue = selectedIssue
     ? issues.find((i) => i.id === selectedIssue.id) || selectedIssue
@@ -41,9 +47,15 @@ export const AdminMaintenancePage: React.FC = () => {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-headline-lg font-semibold">Maintenance Complaints &amp; Triage</h1>
+        <h1 className="text-headline-lg font-semibold">
+          {isHod
+            ? `${user?.departmentCode} Department Complaints`
+            : 'All Campus Maintenance Complaints'}
+        </h1>
         <p className="text-body-sm text-secondary-text mt-0.5">
-          AI-classified campus issues, SLA priorities, staff allocation, and resolution timelines.
+          {isHod
+            ? `Issues reported by ${user?.department} students & faculty routed exclusively to ${user?.fullName}.`
+            : 'Campus-wide complaints across all 9 MIT departments with HOD routing visibility.'}
         </p>
       </div>
 
@@ -59,6 +71,20 @@ export const AdminMaintenancePage: React.FC = () => {
             className="w-full pl-9 pr-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm"
           />
         </div>
+        {!isHod && (
+          <select
+            value={deptFilter}
+            onChange={(e) => setDeptFilter(e.target.value)}
+            className="px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm"
+          >
+            <option value="ALL">All Departments</option>
+            {MIT_DEPARTMENTS.map((d) => (
+              <option key={d.code} value={d.code}>
+                {d.code} — {d.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           value={priorityFilter}
           onChange={(e) => setPriorityFilter(e.target.value as IssuePriority | 'ALL')}
@@ -104,7 +130,12 @@ export const AdminMaintenancePage: React.FC = () => {
                   <div className="font-mono text-mono-sm font-semibold text-primary-navy dark:text-dark-primary">
                     {iss.complaintId}
                   </div>
-                  <div className="text-[11px] text-secondary-text">{iss.reportedByName}</div>
+                  <div className="text-[11px] text-secondary-text">
+                    {iss.reportedByName} ({iss.reporterDepartmentCode || 'MIT'})
+                  </div>
+                  {iss.routedToHodName && (
+                    <div className="text-[10px] text-accent-teal">HOD: {iss.routedToHodName}</div>
+                  )}
                 </td>
                 <td className="py-3 px-4">
                   <div className="font-medium">{iss.locationDescription}</div>
