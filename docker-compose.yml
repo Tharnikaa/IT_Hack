@@ -17,18 +17,54 @@ services:
       timeout: 5s
       retries: 10
 
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: campus360-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-5000}:5000"
+    environment:
+      PORT: 5000
+      NODE_ENV: "${NODE_ENV:-production}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:5173}"
+      DATABASE_URL: "${DOCKER_DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/campus360}"
+      DIRECT_URL: "${DOCKER_DIRECT_URL:-postgresql://postgres:postgres@postgres:5432/campus360}"
+      JWT_SECRET: "${JWT_SECRET:-change-me-to-a-secure-random-string}"
+      JWT_EXPIRES_IN: "${JWT_EXPIRES_IN:-8h}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash}"
+      CAMPUS_TIMEZONE: "${CAMPUS_TIMEZONE:-Asia/Kolkata}"
+      BOOKING_OPEN_TIME: "${BOOKING_OPEN_TIME:-07:00}"
+      BOOKING_CLOSE_TIME: "${BOOKING_CLOSE_TIME:-21:00}"
+      MAX_BOOKING_HOURS: "${MAX_BOOKING_HOURS:-4}"
+      MAX_ADVANCE_DAYS: "${MAX_ADVANCE_DAYS:-90}"
+      RESERVED_LOOKAHEAD_MINUTES: "${RESERVED_LOOKAHEAD_MINUTES:-60}"
+      UPLOAD_DIR: "./uploads"
+      MAX_FILE_SIZE_MB: "${MAX_FILE_SIZE_MB:-5}"
+      MAX_FILES_PER_REQUEST: "${MAX_FILES_PER_REQUEST:-5}"
+    volumes:
+      - campus360_uploads:/app/uploads
+
   frontend:
     build:
       context: ./client
       dockerfile: Dockerfile
     container_name: campus360-frontend
     restart: unless-stopped
+    depends_on:
+      - backend
     ports:
       - "${FRONTEND_PORT:-5173}:80"
     environment:
-      API_UPSTREAM: "${API_UPSTREAM:-http://host.docker.internal:5000}"
+      API_UPSTREAM: "${API_UPSTREAM:-http://backend:5000}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
 volumes:
   campus360_pgdata:
+  campus360_uploads:

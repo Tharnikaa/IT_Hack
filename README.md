@@ -8,7 +8,7 @@ Campus360 is a role-based platform for managing classroom availability, conflict
 
 - **`client/`** — React 18, TypeScript, Vite, Tailwind CSS, React Router, Recharts, Lucide Icons (runs on `http://localhost:5173`)
 - **`server/`** — Node.js, Express, TypeScript, Prisma ORM, PostgreSQL, `node-cron` (runs on `http://localhost:5000`)
-- **`docker-compose.yml`** — Local PostgreSQL 16 (`postgres:16-alpine`) on port `5432` and Dockerized Nginx `frontend` service (`client/Dockerfile`) on port `5173`
+- **`docker-compose.yml`** — Full-stack Docker setup: PostgreSQL 16 (`postgres:16-alpine`) on port `5432`, Node/Express `backend` (`server/Dockerfile`) on port `5000`, and Nginx `frontend` (`client/Dockerfile`) on port `5173`
 - **`.env.example`** — Environment variable template
 
 ### Prerequisites
@@ -114,16 +114,21 @@ npm run dev
 - Starts the Vite dev server at `http://localhost:5173`
 - Proxies `/api` and `/uploads` requests to `http://localhost:5000`
 
-### Frontend via Docker (`campus360-frontend`)
+### Full Stack via Docker (`postgres` + `backend` + `frontend`)
 
-If you want to run the built frontend in Docker instead of the local Vite dev server (with the backend running on port `5000`):
+To build and run the entire application (PostgreSQL, backend API with automatic Prisma migrations, and Nginx frontend) inside Docker:
 
 ```bash
-docker compose up -d --build frontend
+docker compose up -d --build
 ```
-- Builds `client/` (`client/Dockerfile`) and serves the production bundle with Nginx at `http://localhost:5173` (override port with `FRONTEND_PORT`)
-- Proxies `/api/` and `/uploads/` to `API_UPSTREAM` (defaults to `http://host.docker.internal:5000`)
-- To stop the frontend container: `docker compose stop frontend`
+- Starts `campus360-postgres` (`5432`), `campus360-backend` (`5000`), and `campus360-frontend` (`5173`, override with `FRONTEND_PORT`)
+- The backend automatically runs `npx prisma migrate deploy` on startup and persists uploads in the `campus360_uploads` volume
+- The frontend proxies `/api/` and `/uploads/` to `API_UPSTREAM` (defaults to `http://backend:5000`)
+- To seed the demo accounts and sample data into the Docker database:
+  ```bash
+  docker compose exec backend npm run prisma:seed
+  ```
+- To stop all services: `docker compose down`
 
 ### Production Build
 
