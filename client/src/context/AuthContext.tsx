@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { api, ApiError, getAuthToken, setAuthToken } from '../api/client';
 import { DepartmentCode, User, UserRole } from '../types';
 import { INITIAL_USERS, MIT_DEPARTMENTS } from '../data/mockData';
 
@@ -8,21 +9,55 @@ interface AuthContextValue {
     role: Exclude<UserRole, 'STUDENT'>,
     usernameOrEmail: string,
     password: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
   loginStudentByRegNumber: (
     regNumber: string,
     departmentCode?: DepartmentCode
-  ) => { ok: boolean; error?: string };
-  loginAsRole: (role: UserRole, departmentCode?: DepartmentCode, userId?: string) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginAsRole: (role: UserRole, departmentCode?: DepartmentCode, userId?: string) => Promise<void>;
   register: (payload: {
     fullName: string;
     email: string;
+    password?: string;
     regNumber?: string;
     departmentCode?: DepartmentCode;
     phone?: string;
-  }) => void;
+  }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   updateProfile: (updates: Partial<User>) => void;
+}
+
+function getInitials(name: string): string {
+  return (
+    name
+      .replace(/^(Dr\.|Prof\.)\s*/i, '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((p) => p[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2) || 'U'
+  );
+}
+
+function mapApiUser(raw: Record<string, unknown>): User {
+  const fullName = String(raw.fullName || 'User');
+  const rawRole = String(raw.role || 'STUDENT');
+  const role = (rawRole === 'ADMIN' ? 'DEAN' : rawRole) as UserRole;
+  return {
+    id: String(raw.id),
+    fullName,
+    username: raw.username ? String(raw.username) : undefined,
+    regNumber: raw.regNumber ? String(raw.regNumber) : undefined,
+    email: String(raw.email || ''),
+    role,
+    department: raw.department ? String(raw.department) : undefined,
+    departmentCode: raw.departmentCode ? (String(raw.departmentCode) as DepartmentCode) : undefined,
+    phone: raw.phone ? String(raw.phone) : undefined,
+    isActive: raw.isActive !== false,
+    avatarInitials: getInitials(fullName),
+    createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
+  };
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -49,7 +84,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const loginWithCredentials: AuthContextValue['loginWithCredentials'] = (
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!token) return;
+    api
+      .me()
+      .then((res) => {
+        if (res.user) {
+          persistUser(mapApiUser(res.user));
+        }
+      })
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          setAuthToken(null);
+          persistUser(null);
+        }
+      });
+  }, []);
+
+  const loginWithCredentials: AuthContextValue['loginWithCredentials'] = async (
     role,
     usernameOrEmail,
     password
@@ -58,89 +111,90 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!q || !password.trim()) {
       return { ok: false, error: 'Username and password are required.' };
     }
-    const found = INITIAL_USERS.find(
-      (u) =>
-        u.role === role &&
-        u.isActive &&
-        (u.username?.toLowerCase() === q || u.email.toLowerCase() === q)
-    );
-    if (!found) {
-      return {
-        ok: false,
-        error: `No active ${role.replace('_', ' ')} account matched "${usernameOrEmail}". Use a demo account below.`,
-      };
+    try {
+      const res = await api.login(q, password);
+      const mapped = mapApiUser(res.user);
+      if (mapped.role !== role) {
+        return {
+          ok: false,
+          error: `This account is registered as ${mapped.role.replace('_', ' ')}, not ${role.replace('_', ' ')}.`,
+        };
+      }
+      setAuthToken(res.token);
+      persistUser(mapped);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Unable to reach authentication server.';
+      return { ok: false, error: msg };
     }
-    persistUser(found);
-    return { ok: true };
   };
 
-  const loginStudentByRegNumber: AuthContextValue['loginStudentByRegNumber'] = (
-    regNumber,
-    departmentCode = 'IT'
+  const loginStudentByRegNumber: AuthContextValue['loginStudentByRegNumber'] = async (
+    regNumber
   ) => {
     const cleaned = regNumber.trim();
     if (!cleaned || cleaned.length < 4) {
       return { ok: false, error: 'Please enter a valid student Registration Number.' };
     }
-    const existing = INITIAL_USERS.find(
-      (u) => u.role === 'STUDENT' && u.regNumber?.toLowerCase() === cleaned.toLowerCase()
-    );
-    if (existing) {
-      persistUser(existing);
+    try {
+      const res = await api.loginStudentByReg(cleaned);
+      const mapped = mapApiUser(res.user);
+      setAuthToken(res.token);
+      persistUser(mapped);
       return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Unable to reach authentication server.';
+      return { ok: false, error: msg };
     }
-    const dept = MIT_DEPARTMENTS.find((d) => d.code === departmentCode) || MIT_DEPARTMENTS[6];
-    const studentUser: User = {
-      id: `u-student-${cleaned}`,
-      fullName: `Student (${cleaned})`,
-      regNumber: cleaned,
-      email: `${cleaned}@mitindia.edu`,
-      role: 'STUDENT',
-      department: dept.name,
-      departmentCode: dept.code,
-      isActive: true,
-      avatarInitials: 'ST',
-      createdAt: new Date().toISOString(),
-    };
-    persistUser(studentUser);
-    return { ok: true };
   };
 
-  const loginAsRole = (role: UserRole, departmentCode?: DepartmentCode, userId?: string) => {
+  const loginAsRole: AuthContextValue['loginAsRole'] = async (role, departmentCode, userId) => {
     const found =
       (userId && INITIAL_USERS.find((u) => u.id === userId)) ||
       (departmentCode &&
         INITIAL_USERS.find((u) => u.role === role && u.departmentCode === departmentCode)) ||
       INITIAL_USERS.find((u) => u.role === role);
-    if (found) persistUser(found);
+    if (!found) return;
+
+    try {
+      if (found.role === 'STUDENT' && found.regNumber) {
+        const res = await api.loginStudentByReg(found.regNumber);
+        setAuthToken(res.token);
+        persistUser(mapApiUser(res.user));
+      } else {
+        const res = await api.login(found.email, 'Campus@123');
+        setAuthToken(res.token);
+        persistUser(mapApiUser(res.user));
+      }
+    } catch {
+      // Fallback if backend is unreachable in local offline preview
+      persistUser(found);
+    }
   };
 
-  const register: AuthContextValue['register'] = (payload) => {
-    const initials = payload.fullName
-      .split(' ')
-      .map((p) => p[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2);
+  const register: AuthContextValue['register'] = async (payload) => {
     const dept = MIT_DEPARTMENTS.find((d) => d.code === (payload.departmentCode || 'IT'));
-
-    const newUser: User = {
-      id: `u-${Date.now()}`,
-      fullName: payload.fullName,
-      regNumber: payload.regNumber || `2026${Math.floor(100000 + Math.random() * 899999)}`,
-      email: payload.email,
-      role: 'STUDENT',
-      department: dept?.name || 'Information Technology',
-      departmentCode: dept?.code || 'IT',
-      phone: payload.phone,
-      isActive: true,
-      avatarInitials: initials || 'ST',
-      createdAt: new Date().toISOString(),
-    };
-    persistUser(newUser);
+    try {
+      const res = await api.register({
+        fullName: payload.fullName,
+        email: payload.email,
+        password: payload.password || 'Campus@123',
+        department: dept?.name,
+        phone: payload.phone,
+      });
+      setAuthToken(res.token);
+      persistUser(mapApiUser(res.user));
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Registration failed.';
+      return { ok: false, error: msg };
+    }
   };
 
-  const logout = () => persistUser(null);
+  const logout = () => {
+    setAuthToken(null);
+    persistUser(null);
+  };
 
   const updateProfile = (updates: Partial<User>) => {
     if (!user) return;

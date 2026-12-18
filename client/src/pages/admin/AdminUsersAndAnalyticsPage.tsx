@@ -3,9 +3,11 @@ import {
   Users,
   Wrench,
   Download,
+  Upload,
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
+import { api, ApiError } from '../../api/client';
 import {
   ResponsiveContainer,
   BarChart,
@@ -161,9 +163,32 @@ export const AdminStaffPage: React.FC = () => {
 };
 
 export const AdminUsersPage: React.FC = () => {
+  const { user } = useAuth();
   const { users, toggleUserActive, changeUserRole } = useData();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<UserRole | 'ALL'>('ALL');
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [importErr, setImportErr] = useState<string | null>(null);
+
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImporting(true);
+    setImportMsg(null);
+    setImportErr(null);
+    try {
+      const res = await api.importStudentsExcel(file);
+      setImportMsg(
+        `Processed ${res.totalProcessed} rows: ${res.importedCount} new students added, ${res.updatedCount} updated, ${res.skippedCount} skipped.`
+      );
+    } catch (err) {
+      setImportErr(err instanceof ApiError ? err.message : 'Failed to import Excel file.');
+    } finally {
+      setImporting(false);
+      e.target.value = '';
+    }
+  };
 
   const filtered = users.filter(
     (u) =>
@@ -204,6 +229,34 @@ export const AdminUsersPage: React.FC = () => {
           />
         </div>
       </div>
+
+      {user?.role === 'DEAN' && (
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-title-md font-semibold flex items-center gap-2">
+              <Upload className="w-4 h-4 text-accent-teal" />
+              Annual Student Roster Import (Excel / CSV)
+            </h2>
+            <p className="text-body-sm text-secondary-text mt-0.5">
+              Upload an Excel sheet with columns: <span className="font-mono">roll number</span>,{' '}
+              <span className="font-mono">student name</span>, <span className="font-mono">department</span>.
+            </p>
+            {importMsg && <p className="text-body-sm text-available-tint mt-1.5 font-medium">{importMsg}</p>}
+            {importErr && <p className="text-body-sm text-occupied-tint mt-1.5 font-medium">{importErr}</p>}
+          </div>
+          <label className="inline-flex items-center gap-2 px-4 py-2 rounded-DEFAULT bg-primary-navy text-white text-body-sm font-medium cursor-pointer hover:opacity-90 shrink-0">
+            <Upload className="w-4 h-4" />
+            {importing ? 'Importing...' : 'Upload Student Excel'}
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleExcelUpload}
+              disabled={importing}
+              className="hidden"
+            />
+          </label>
+        </div>
+      )}
 
       <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg overflow-x-auto">
         <table className="w-full text-left border-collapse">

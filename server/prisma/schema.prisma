@@ -10,6 +10,8 @@ datasource db {
 
 enum UserRole {
   ADMIN
+  DEAN
+  HOD
   FACULTY
   MAINTENANCE_STAFF
   STUDENT
@@ -114,17 +116,20 @@ enum NotificationRefType {
 }
 
 model User {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  fullName     String   @map("full_name") @db.VarChar(255)
-  email        String   @unique @db.VarChar(255)
-  passwordHash String   @map("password_hash") @db.VarChar(255)
-  role         UserRole @default(STUDENT)
-  department   String?  @db.VarChar(120)
-  phone        String?  @db.VarChar(40)
-  isActive     Boolean  @default(true) @map("is_active")
-  tokenVersion Int      @default(0) @map("token_version")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  fullName       String   @map("full_name") @db.VarChar(255)
+  username       String?  @unique @db.VarChar(80)
+  regNumber      String?  @unique @map("reg_number") @db.VarChar(60)
+  email          String   @unique @db.VarChar(255)
+  passwordHash   String   @map("password_hash") @db.VarChar(255)
+  role           UserRole @default(STUDENT)
+  department     String?  @db.VarChar(120)
+  departmentCode String?  @map("department_code") @db.VarChar(20)
+  phone          String?  @db.VarChar(40)
+  isActive       Boolean  @default(true) @map("is_active")
+  tokenVersion   Int      @default(0) @map("token_version")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   bookingsCreated   Booking[]            @relation("BookingUser")
   bookingsApproved  Booking[]            @relation("BookingApprover")
@@ -178,6 +183,8 @@ model Classroom {
   roomCode          String             @map("room_code") @db.VarChar(50)
   roomNumber        String             @map("room_number") @db.VarChar(50)
   floorId           String             @map("floor_id") @db.Uuid
+  departmentCode    String?            @map("department_code") @db.VarChar(20)
+  isSharedComplex   Boolean            @default(false) @map("is_shared_complex")
   seatingCapacity   Int                @map("seating_capacity")
   roomType          RoomType           @map("room_type")
   status            ClassroomStatus    @default(ACTIVE)

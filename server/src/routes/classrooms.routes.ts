@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { prisma } from '../config/db';
 import { authenticateJWT, authorizeRoles } from '../middleware/auth';
 import { uploadImagesMiddleware, validateAndSaveImages } from '../middleware/upload';
-import { validateBody } from '../middleware/validate';
+import { validateBody, validateParams, validateQuery } from '../middleware/validate';
 import { getClassroomSchedule, searchClassrooms } from '../services/classroom.service';
+import { createNotification } from '../services/notification.service';
 import { AppError, ConflictError, UnprocessableError } from '../utils/errors';
 import { param } from '../utils/params';
 import { dateStrToPgDate, getCampusNow, pgDateToString, pgTimeToHHmm } from '../utils/time';
@@ -84,8 +85,27 @@ router.delete('/facilities/:id', authorizeRoles('ADMIN'), async (req, res, next)
   }
 });
 
+const listClassroomsQuerySchema = z.object({
+  minCapacity: z.coerce.number().int().min(1).optional(),
+  buildingId: z.string().uuid().optional(),
+  floorId: z.string().uuid().optional(),
+  roomType: z.nativeEnum(RoomType).optional(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid calendar date')
+    .optional(),
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  facilities: z.union([z.string(), z.array(z.string())]).optional(),
+  'facilities[]': z.union([z.string(), z.array(z.string())]).optional(),
+  availableOnly: z.enum(['true', 'false']).optional(),
+});
+
+const uuidIdParamSchema = z.object({ id: z.string().uuid() });
+
 // --- Classrooms ---
-router.get('/classrooms', async (req, res, next) => {
+router.get('/classrooms', validateQuery(listClassroomsQuerySchema), async (req, res, next) => {
   try {
     const q = req.query as Record<string, string | string[] | undefined>;
     const facilitiesRaw = q['facilities'] ?? q['facilities[]'];
@@ -113,7 +133,7 @@ router.get('/classrooms', async (req, res, next) => {
   }
 });
 
-router.get('/classrooms/:id', async (req, res, next) => {
+router.get('/classrooms/:id', validateParams(uuidIdParamSchema), async (req, res, next) => {
   try {
     const room = await prisma.classroom.findFirst({
       where: { id: param(req.params.id), deletedAt: null },
@@ -268,20 +288,35 @@ router.patch(
   }
 );
 
-// Maintenance toggle with affected-bookings check (MVP returns 409 listing affected bookings)
+// Maintenance toggle with two-step affected-bookings confirmation (confirmCancelBookings: true)
 router.patch(
   '/classrooms/:id/status',
-  authorizeRoles('ADMIN'),
+  authorizeRoles('ADMIN', 'DEAN', 'HOD'),
   validateBody(
     z.object({
       status: z.nativeEnum(ClassroomStatus),
       maintenanceUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      confirmCancelBookings: z.boolean().optional(),
+      reason: z.string().max(500).optional(),
     })
   ),
   async (req, res, next) => {
     try {
       const classroomId = param(req.params.id);
       const targetStatus: ClassroomStatus = req.body.status;
+
+      const room = await prisma.classroom.findFirst({
+        where: { id: classroomId, deletedAt: null },
+      });
+      if (!room) {
+        throw new AppError(404, 'Classroom not found.', 'CLASSROOM_NOT_FOUND');
+      }
+      if (
+        req.user!.role === 'HOD' &&
+        (!req.user!.departmentCode || room.departmentCode !== req.user!.departmentCode)
+      ) {
+        throw new AppError(403, 'HODs can only manage classrooms in their own department.', 'FORBIDDEN');
+      }
 
       if (targetStatus === 'ACTIVE') {
         const updated = await prisma.classroom.update({
@@ -298,7 +333,7 @@ router.patch(
       const affected = await prisma.booking.findMany({
         where: {
           classroomId,
-          status: 'CONFIRMED',
+          status: { in: ['CONFIRMED', 'PENDING_APPROVAL'] },
           bookingDate: {
             gte: todayPg,
             ...(untilPg ? { lte: untilPg } : {}),
@@ -308,13 +343,14 @@ router.patch(
         orderBy: [{ bookingDate: 'asc' }, { startTime: 'asc' }],
       });
 
-      if (affected.length > 0) {
+      if (affected.length > 0 && !req.body.confirmCancelBookings) {
         throw new ConflictError(
-          'Classroom has upcoming confirmed bookings. Cancel them before marking under maintenance.',
+          'Classroom has upcoming bookings. Pass confirmCancelBookings: true to cancel them and mark under maintenance.',
           {
             affectedBookings: affected.map((b) => ({
               id: b.id,
               title: b.title,
+              status: b.status,
               bookingDate: pgDateToString(b.bookingDate),
               startTime: pgTimeToHHmm(b.startTime),
               endTime: pgTimeToHHmm(b.endTime),
@@ -325,15 +361,47 @@ router.patch(
         );
       }
 
-      const updated = await prisma.classroom.update({
-        where: { id: classroomId },
-        data: {
-          status: 'UNDER_MAINTENANCE',
-          maintenanceSource: 'MANUAL',
-          maintenanceUntil: untilPg ?? null,
-        },
+      const cancelReason = req.body.reason?.trim() || 'Classroom marked under maintenance';
+
+      const result = await prisma.$transaction(async (tx) => {
+        if (affected.length > 0) {
+          await tx.booking.updateMany({
+            where: { id: { in: affected.map((b) => b.id) } },
+            data: {
+              status: 'CANCELLED',
+              cancelledBy: req.user!.id,
+              cancellationReason: cancelReason,
+            },
+          });
+
+          for (const b of affected) {
+            await createNotification(
+              {
+                userId: b.userId,
+                type: 'BOOKING_CANCELLED',
+                title: 'Booking Cancelled (Room Maintenance)',
+                message: `Your booking "${b.title}" for ${room.roomCode} on ${pgDateToString(b.bookingDate)} (${pgTimeToHHmm(b.startTime)}–${pgTimeToHHmm(b.endTime)}) was cancelled because the room is under maintenance.`,
+                referenceType: 'BOOKING',
+                referenceId: b.id,
+              },
+              tx
+            );
+          }
+        }
+
+        const updated = await tx.classroom.update({
+          where: { id: classroomId },
+          data: {
+            status: 'UNDER_MAINTENANCE',
+            maintenanceSource: 'MANUAL',
+            maintenanceUntil: untilPg ?? null,
+          },
+        });
+
+        return updated;
       });
-      res.json({ classroom: updated });
+
+      res.json({ classroom: result, cancelledBookingsCount: affected.length });
     } catch (err) {
       next(err);
     }

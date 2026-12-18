@@ -77,14 +77,104 @@ async function main() {
 
   const student = await prisma.user.upsert({
     where: { email: 'student@campus360.edu' },
-    update: {},
+    update: { regNumber: '2023500001', departmentCode: 'IT' },
     create: {
       fullName: 'Aarav Patel',
+      regNumber: '2023500001',
       email: 'student@campus360.edu',
       passwordHash,
       role: UserRole.STUDENT,
-      department: 'CSE',
+      department: 'Information Technology',
+      departmentCode: 'IT',
       phone: '+91-9876500006',
+    },
+  });
+
+  // MIT Campus Users: DEAN, 9 HODs, Faculty, and Students
+  await prisma.user.upsert({
+    where: { email: 'dean@mitindia.edu' },
+    update: { username: 'dean.jayashree', role: UserRole.DEAN },
+    create: {
+      fullName: 'Dr. Jayashree',
+      username: 'dean.jayashree',
+      email: 'dean@mitindia.edu',
+      passwordHash,
+      role: UserRole.DEAN,
+      department: 'MIT Campus Administration',
+      phone: '+91 44 2251 6001',
+    },
+  });
+
+  const mitDepts = [
+    { code: 'AE', name: 'Aeronautical Engineering', hodName: 'Dr. C. Senthilkumar', hodUsername: 'hod.ae' },
+    { code: 'AM', name: 'Automobile Engineering', hodName: 'Dr. K. Annamalai', hodUsername: 'hod.am' },
+    { code: 'EE', name: 'Electronics Engineering', hodName: 'Dr. P.T.V. Bhuvaneswari', hodUsername: 'hod.ee' },
+    { code: 'IE', name: 'Instrumentation Engineering', hodName: 'Dr. D. Manamalli', hodUsername: 'hod.ie' },
+    { code: 'PT', name: 'Production Technology', hodName: 'Dr. J. Jancirani', hodUsername: 'hod.pt' },
+    { code: 'RPT', name: 'Rubber and Plastics Technology', hodName: 'Dr. L.S. Jayakumari', hodUsername: 'hod.rpt' },
+    { code: 'IT', name: 'Information Technology', hodName: 'Dr. Radha Senthilkumar', hodUsername: 'hod.it' },
+    { code: 'CT', name: 'Computer Technology', hodName: 'Dr. Ponsy R K Sathia Bhama', hodUsername: 'hod.ct' },
+    { code: 'DASH', name: 'Applied Science and Humanities', hodName: 'Dr. J. Baskar Babujee', hodUsername: 'hod.dash' },
+  ];
+
+  for (const dept of mitDepts) {
+    await prisma.user.upsert({
+      where: { email: `${dept.hodUsername}@mitindia.edu` },
+      update: { username: dept.hodUsername, role: UserRole.HOD, department: dept.name, departmentCode: dept.code },
+      create: {
+        fullName: dept.hodName,
+        username: dept.hodUsername,
+        email: `${dept.hodUsername}@mitindia.edu`,
+        passwordHash,
+        role: UserRole.HOD,
+        department: dept.name,
+        departmentCode: dept.code,
+        phone: '+91 44 2251 6000',
+      },
+    });
+  }
+
+  await prisma.user.upsert({
+    where: { email: 'meera.it@mitindia.edu' },
+    update: { username: 'meera.it', departmentCode: 'IT' },
+    create: {
+      fullName: 'Prof. Meera Ramanathan',
+      username: 'meera.it',
+      email: 'meera.it@mitindia.edu',
+      passwordHash,
+      role: UserRole.FACULTY,
+      department: 'Information Technology',
+      departmentCode: 'IT',
+      phone: '+91 98400 22002',
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { email: 'karthik.ct@mitindia.edu' },
+    update: { username: 'karthik.ct', departmentCode: 'CT' },
+    create: {
+      fullName: 'Dr. Karthik Subramanian',
+      username: 'karthik.ct',
+      email: 'karthik.ct@mitindia.edu',
+      passwordHash,
+      role: UserRole.FACULTY,
+      department: 'Computer Technology',
+      departmentCode: 'CT',
+      phone: '+91 98400 22009',
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { email: '2023506001@mitindia.edu' },
+    update: { regNumber: '2023506001', departmentCode: 'IT' },
+    create: {
+      fullName: 'Divya Krishnan',
+      regNumber: '2023506001',
+      email: '2023506001@mitindia.edu',
+      passwordHash,
+      role: UserRole.STUDENT,
+      department: 'Information Technology',
+      departmentCode: 'IT',
     },
   });
 

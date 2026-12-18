@@ -8,6 +8,7 @@ import {
 } from '@prisma/client';
 import { ALGO, CATEGORY_DEFAULT_PRIORITY } from '../config/algorithms';
 import { prisma } from '../config/db';
+import { isApproverRole, isCampusAdmin } from '../middleware/auth';
 import { generateComplaintId } from '../utils/complaintId';
 import { AppError, UnprocessableError } from '../utils/errors';
 import { classifyMaintenanceIssue } from './aiClassifier.service';
@@ -267,6 +268,7 @@ export async function createMaintenanceIssue(params: {
 export async function listIssuesEDF(params: {
   role: string;
   userId: string;
+  departmentCode?: string | null;
   status?: IssueStatus;
   priority?: IssuePriority;
   category?: IssueCategory;
@@ -285,10 +287,22 @@ export async function listIssuesEDF(params: {
         WHERE sa.issue_id = i.id
           AND ms.user_id = ${params.userId}::uuid
           AND sa.assignment_status IN ('ASSIGNED', 'ACCEPTED', 'ON_HOLD', 'COMPLETED')
-          AND (cardinality(ms.specializations) = 0 OR i.category = ANY(ms.specializations))
+          AND (
+            cardinality(ms.specializations) = 0
+            OR i.category = ANY(ms.specializations)
+            OR (i.ai_predicted_category IS NOT NULL AND i.ai_predicted_category = ANY(ms.specializations))
+          )
       )`
     );
-  } else if (params.role !== 'ADMIN') {
+  } else if (params.role === 'HOD') {
+    if (params.departmentCode) {
+      conditions.push(
+        Prisma.sql`(c.department_code = ${params.departmentCode} OR u.department_code = ${params.departmentCode} OR i.reported_by = ${params.userId}::uuid)`
+      );
+    } else {
+      conditions.push(Prisma.sql`i.reported_by = ${params.userId}::uuid`);
+    }
+  } else if (params.role !== 'ADMIN' && params.role !== 'DEAN') {
     conditions.push(Prisma.sql`i.reported_by = ${params.userId}::uuid`);
   }
 
@@ -339,7 +353,15 @@ export async function listIssuesEDF(params: {
                ELSE interval '7 days'
              END
            ) AS due_at,
-           (COALESCE(a.deadline, i.created_at + interval '7 days') < now()
+           (COALESCE(
+             a.deadline,
+             i.created_at + CASE i.priority
+               WHEN 'CRITICAL' THEN interval '4 hours'
+               WHEN 'HIGH' THEN interval '24 hours'
+               WHEN 'MEDIUM' THEN interval '72 hours'
+               ELSE interval '7 days'
+             END
+           ) < now()
             AND i.status IN ('PENDING', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD')) AS is_overdue,
            b.name AS building_name,
            c.room_code,
@@ -387,12 +409,110 @@ export async function listIssuesEDF(params: {
   }));
 }
 
+const OPEN_ISSUE_STATUSES: IssueStatus[] = ['PENDING', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'];
+
+async function applyFacilityAndRoomLinkage(
+  tx: Prisma.TransactionClient,
+  issue: {
+    id: string;
+    classroomId: string | null;
+    classroomFacilityId: string | null;
+    makesRoomUnusable: boolean;
+  },
+  options?: { blockRoom?: boolean; maintenanceUntil?: Date | null }
+): Promise<boolean> {
+  if (issue.classroomFacilityId) {
+    await tx.classroomFacility.update({
+      where: { id: issue.classroomFacilityId },
+      data: { isOperational: false },
+    });
+  }
+
+  const shouldBlockRoom = Boolean((issue.makesRoomUnusable || options?.blockRoom) && issue.classroomId);
+  if (shouldBlockRoom && issue.classroomId) {
+    const room = await tx.classroom.findUnique({
+      where: { id: issue.classroomId },
+      select: { status: true, maintenanceSource: true },
+    });
+    if (room && !(room.status === 'UNDER_MAINTENANCE' && room.maintenanceSource === 'MANUAL')) {
+      await tx.classroom.update({
+        where: { id: issue.classroomId },
+        data: {
+          status: 'UNDER_MAINTENANCE',
+          maintenanceSource: 'ISSUE',
+          ...(options?.maintenanceUntil !== undefined ? { maintenanceUntil: options.maintenanceUntil } : {}),
+        },
+      });
+    }
+    return true;
+  }
+  return false;
+}
+
+async function restoreFacilityAndRoomLinkage(
+  tx: Prisma.TransactionClient,
+  issue: {
+    id: string;
+    classroomId: string | null;
+    classroomFacilityId: string | null;
+    roomBlocked: boolean;
+  }
+) {
+  if (issue.classroomFacilityId) {
+    const otherOpenFacilityIssues = await tx.maintenanceIssue.count({
+      where: {
+        id: { not: issue.id },
+        classroomFacilityId: issue.classroomFacilityId,
+        status: { in: OPEN_ISSUE_STATUSES },
+      },
+    });
+    if (otherOpenFacilityIssues === 0) {
+      await tx.classroomFacility.update({
+        where: { id: issue.classroomFacilityId },
+        data: { isOperational: true },
+      });
+    }
+  }
+
+  if (issue.roomBlocked && issue.classroomId) {
+    const otherBlockingIssues = await tx.maintenanceIssue.count({
+      where: {
+        id: { not: issue.id },
+        classroomId: issue.classroomId,
+        roomBlocked: true,
+        status: { in: OPEN_ISSUE_STATUSES },
+      },
+    });
+    if (otherBlockingIssues === 0) {
+      const room = await tx.classroom.findUnique({
+        where: { id: issue.classroomId },
+        select: { status: true, maintenanceSource: true },
+      });
+      // Never auto-restore MANUAL maintenance
+      if (room && room.status === 'UNDER_MAINTENANCE' && room.maintenanceSource === 'ISSUE') {
+        await tx.classroom.update({
+          where: { id: issue.classroomId },
+          data: {
+            status: 'ACTIVE',
+            maintenanceSource: null,
+            maintenanceUntil: null,
+          },
+        });
+      }
+    }
+  }
+}
+
 export async function assignStaffToIssue(params: {
   issueId: string;
   staffId: string;
   assignedBy: string;
+  actorRole?: string;
+  actorDepartmentCode?: string | null;
   deadline?: string;
   overrideWorkload?: boolean;
+  blockRoom?: boolean;
+  maintenanceUntil?: string;
 }) {
   return prisma.$transaction(async (tx) => {
     const issue = await tx.maintenanceIssue.findUnique({
@@ -401,6 +521,13 @@ export async function assignStaffToIssue(params: {
     });
     if (!issue) {
       throw new AppError(404, 'Maintenance issue not found.', 'ISSUE_NOT_FOUND');
+    }
+    if (
+      params.actorRole === 'HOD' &&
+      issue.classroom?.departmentCode &&
+      issue.classroom.departmentCode !== params.actorDepartmentCode
+    ) {
+      throw new AppError(403, 'HODs can only assign issues in their own department.', 'FORBIDDEN');
     }
     if (issue.status === 'RESOLVED' || issue.status === 'CLOSED' || issue.status === 'REJECTED') {
       throw new UnprocessableError(`Cannot assign staff to an issue in ${issue.status} status.`);
@@ -416,10 +543,10 @@ export async function assignStaffToIssue(params: {
     if (!staff.isAvailable && !params.overrideWorkload) {
       throw new UnprocessableError('Selected staff member is currently unavailable.', 'STAFF_UNAVAILABLE');
     }
-    if (
-      staff.specializations.length > 0 &&
-      !staff.specializations.includes(issue.category)
-    ) {
+    const matchesCategory =
+      staff.specializations.includes(issue.category) ||
+      (issue.aiPredictedCategory !== null && staff.specializations.includes(issue.aiPredictedCategory));
+    if (staff.specializations.length > 0 && !matchesCategory) {
       throw new UnprocessableError(
         'Selected staff member does not have the required expertise for this complaint category.',
         'STAFF_SPECIALTY_MISMATCH'
@@ -462,9 +589,17 @@ export async function assignStaffToIssue(params: {
       },
     });
 
+    const roomBlocked = await applyFacilityAndRoomLinkage(tx, issue, {
+      blockRoom: params.blockRoom,
+      maintenanceUntil: params.maintenanceUntil ? new Date(params.maintenanceUntil) : undefined,
+    });
+
     const updatedIssue = await tx.maintenanceIssue.update({
       where: { id: issue.id },
-      data: { status: 'ASSIGNED' },
+      data: {
+        status: 'ASSIGNED',
+        ...(roomBlocked ? { roomBlocked: true } : {}),
+      },
     });
 
     await tx.issueStatusHistory.create({
@@ -518,6 +653,7 @@ export async function updateIssueStatus(params: {
     const issue = await tx.maintenanceIssue.findUnique({
       where: { id: params.issueId },
       include: {
+        classroom: true,
         assignments: {
           where: { assignmentStatus: { in: ['ASSIGNED', 'ACCEPTED', 'ON_HOLD'] } },
           include: { staff: true },
@@ -532,7 +668,9 @@ export async function updateIssueStatus(params: {
     const activeAssignment = issue.assignments[0];
     let actor: TransitionActor;
 
-    if (params.actorRole === 'ADMIN') {
+    if (isCampusAdmin(params.actorRole as any)) {
+      actor = 'ADMIN';
+    } else if (params.actorRole === 'HOD') {
       actor = 'ADMIN';
     } else if (
       params.actorRole === 'MAINTENANCE_STAFF' &&
@@ -606,6 +744,10 @@ export async function updateIssueStatus(params: {
       },
     });
 
+    if (params.toStatus === 'RESOLVED' || params.toStatus === 'CLOSED' || params.toStatus === 'REJECTED') {
+      await restoreFacilityAndRoomLinkage(tx, issue);
+    }
+
     if (params.repairImageUrls && params.repairImageUrls.length > 0) {
       await tx.issueImage.createMany({
         data: params.repairImageUrls.map((url) => ({
@@ -640,5 +782,150 @@ export async function updateIssueStatus(params: {
     );
 
     return updated;
+  });
+}
+
+export async function reopenIssue(params: {
+  issueId: string;
+  actorId: string;
+  actorRole: string;
+  actorDepartmentCode?: string | null;
+  note?: string;
+}) {
+  if (!isApproverRole(params.actorRole as any)) {
+    throw new AppError(403, 'Only Dean, HOD, or Admin can reopen issues.', 'FORBIDDEN');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const issue = await tx.maintenanceIssue.findUnique({
+      where: { id: params.issueId },
+      include: { classroom: true },
+    });
+    if (!issue) {
+      throw new AppError(404, 'Maintenance issue not found.', 'ISSUE_NOT_FOUND');
+    }
+    if (
+      params.actorRole === 'HOD' &&
+      issue.classroom?.departmentCode &&
+      issue.classroom.departmentCode !== params.actorDepartmentCode
+    ) {
+      throw new AppError(403, 'HODs can only reopen issues in their own department.', 'FORBIDDEN');
+    }
+    if (issue.status !== 'RESOLVED' && issue.status !== 'CLOSED') {
+      throw new UnprocessableError(
+        `Only RESOLVED or CLOSED issues can be reopened (current: ${issue.status}).`,
+        'INVALID_TRANSITION'
+      );
+    }
+
+    if (issue.classroomFacilityId) {
+      await tx.classroomFacility.update({
+        where: { id: issue.classroomFacilityId },
+        data: { isOperational: false },
+      });
+    }
+
+    const updated = await tx.maintenanceIssue.update({
+      where: { id: issue.id },
+      data: {
+        status: 'PENDING',
+        resolvedAt: null,
+        closedAt: null,
+        roomBlocked: false,
+      },
+    });
+
+    await tx.issueStatusHistory.create({
+      data: {
+        issueId: issue.id,
+        fromStatus: issue.status,
+        toStatus: 'PENDING',
+        changedBy: params.actorId,
+        note: params.note?.trim() || 'Issue reopened',
+      },
+    });
+
+    await createNotification(
+      {
+        userId: issue.reportedBy,
+        type: 'ISSUE_REOPENED',
+        title: `Issue ${issue.complaintId} Reopened`,
+        message: `Your complaint ${issue.complaintId} was reopened for further action.`,
+        referenceType: 'ISSUE',
+        referenceId: issue.id,
+      },
+      tx
+    );
+
+    return updated;
+  });
+}
+
+export async function declineAssignment(params: {
+  assignmentId: string;
+  actorId: string;
+  reason: string;
+}) {
+  if (!params.reason?.trim()) {
+    throw new AppError(400, 'A decline reason is required.', 'REASON_REQUIRED');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const assignment = await tx.staffAssignment.findUnique({
+      where: { id: params.assignmentId },
+      include: {
+        staff: { include: { user: true } },
+        issue: { include: { classroom: true } },
+      },
+    });
+    if (!assignment) {
+      throw new AppError(404, 'Assignment not found.', 'ASSIGNMENT_NOT_FOUND');
+    }
+    if (assignment.staff.userId !== params.actorId) {
+      throw new AppError(403, 'You can only decline your own assignments.', 'FORBIDDEN');
+    }
+    if (assignment.assignmentStatus !== 'ASSIGNED' && assignment.assignmentStatus !== 'ACCEPTED') {
+      throw new UnprocessableError(
+        `Cannot decline an assignment in ${assignment.assignmentStatus} status.`,
+        'INVALID_ASSIGNMENT_STATE'
+      );
+    }
+
+    const updatedAssignment = await tx.staffAssignment.update({
+      where: { id: assignment.id },
+      data: {
+        assignmentStatus: 'DECLINED',
+        declineReason: params.reason.trim(),
+      },
+    });
+
+    const updatedIssue = await tx.maintenanceIssue.update({
+      where: { id: assignment.issueId },
+      data: { status: 'PENDING' },
+    });
+
+    await tx.issueStatusHistory.create({
+      data: {
+        issueId: assignment.issueId,
+        fromStatus: assignment.issue.status,
+        toStatus: 'PENDING',
+        changedBy: params.actorId,
+        note: `Assignment declined by ${assignment.staff.user.fullName}: ${params.reason.trim()}`,
+      },
+    });
+
+    await notifyAdmins(
+      {
+        type: 'ASSIGNMENT_DECLINED',
+        title: `Assignment Declined (${assignment.issue.complaintId})`,
+        message: `${assignment.staff.user.fullName} declined ${assignment.issue.complaintId}. Reason: ${params.reason.trim()}`,
+        referenceType: 'ISSUE',
+        referenceId: assignment.issueId,
+        departmentCode: assignment.issue.classroom?.departmentCode,
+      },
+      tx
+    );
+
+    return { assignment: updatedAssignment, issue: updatedIssue };
   });
 }

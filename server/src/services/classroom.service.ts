@@ -63,6 +63,7 @@ export async function searchClassrooms(params: ClassroomSearchParams) {
     params.date && params.startTime && params.endTime
       ? { startTime: params.startTime, endTime: params.endTime }
       : undefined;
+  const isDayPreview = Boolean(params.date && !slot && params.date !== campusNow.dateStr);
 
   const attendees = params.minCapacity ?? 1;
 
@@ -84,7 +85,7 @@ export async function searchClassrooms(params: ClassroomSearchParams) {
           endTime: b.endTime,
           userName: b.user.fullName,
         })),
-        { slot }
+        { slot, isDayPreview }
       );
 
       // Weighted best-fit score (algo.md §4.2)
@@ -169,6 +170,7 @@ export async function getFloorMap(
     query?.date && query?.startTime && query?.endTime
       ? { startTime: query.startTime, endTime: query.endTime }
       : undefined;
+  const isDayPreview = Boolean(query?.date && !slot && targetDate !== campusNow.dateStr);
 
   const rooms = await prisma.classroom.findMany({
     where: { floorId, deletedAt: null },
@@ -207,7 +209,7 @@ export async function getFloorMap(
           endTime: b.endTime,
           userName: b.user.fullName,
         })),
-        { slot }
+        { slot, isDayPreview }
       );
 
       return {

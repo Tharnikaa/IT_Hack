@@ -25,9 +25,19 @@ const registerSchema = z.object({
   phone: z.string().max(40).optional(),
 });
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+const loginSchema = z
+  .object({
+    email: z.string().min(1).optional(),
+    username: z.string().min(1).optional(),
+    identifier: z.string().min(1).optional(),
+    password: z.string().min(1),
+  })
+  .refine((d) => Boolean(d.email || d.username || d.identifier), {
+    message: 'Email or username is required.',
+  });
+
+const studentRegSchema = z.object({
+  regNumber: z.string().trim().min(3, 'Registration number is required').max(60),
 });
 
 const changePasswordSchema = z.object({
@@ -92,15 +102,22 @@ router.post('/register', validateBody(registerSchema), async (req, res, next) =>
 
 router.post('/login', loginLimiter, validateBody(loginSchema), async (req, res, next) => {
   try {
-    const email = req.body.email.toLowerCase().trim();
-    const user = await prisma.user.findUnique({ where: { email } });
+    const rawIdentifier = String(req.body.identifier || req.body.email || req.body.username || '')
+      .toLowerCase()
+      .trim();
+
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ email: rawIdentifier }, { username: rawIdentifier }],
+      },
+    });
     if (!user || !user.isActive) {
-      throw new AppError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
+      throw new AppError(401, 'Invalid credentials.', 'INVALID_CREDENTIALS');
     }
 
     const valid = await bcrypt.compare(req.body.password, user.passwordHash);
     if (!valid) {
-      throw new AppError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
+      throw new AppError(401, 'Invalid credentials.', 'INVALID_CREDENTIALS');
     }
 
     const token = signJwt({
@@ -115,9 +132,58 @@ router.post('/login', loginLimiter, validateBody(loginSchema), async (req, res, 
       user: {
         id: user.id,
         fullName: user.fullName,
+        username: user.username,
+        regNumber: user.regNumber,
         email: user.email,
         role: user.role,
         department: user.department,
+        departmentCode: user.departmentCode,
+        phone: user.phone,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Passwordless student login via Registration Number (students imported by Dean)
+router.post('/student-reg', loginLimiter, validateBody(studentRegSchema), async (req, res, next) => {
+  try {
+    const regNumber = req.body.regNumber.trim();
+    const user = await prisma.user.findFirst({
+      where: {
+        role: 'STUDENT',
+        isActive: true,
+        regNumber: { equals: regNumber, mode: 'insensitive' },
+      },
+    });
+
+    if (!user) {
+      throw new AppError(
+        401,
+        `Registration number "${regNumber}" was not found. Please contact the Dean's office.`,
+        'STUDENT_NOT_FOUND'
+      );
+    }
+
+    const token = signJwt({
+      userId: user.id,
+      role: user.role,
+      email: user.email,
+      tv: user.tokenVersion,
+    });
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        username: user.username,
+        regNumber: user.regNumber,
+        email: user.email,
+        role: user.role,
+        department: user.department,
+        departmentCode: user.departmentCode,
         phone: user.phone,
       },
     });
@@ -137,9 +203,12 @@ router.get('/me', authenticateJWT, async (req, res, next) => {
       select: {
         id: true,
         fullName: true,
+        username: true,
+        regNumber: true,
         email: true,
         role: true,
         department: true,
+        departmentCode: true,
         phone: true,
         isActive: true,
         createdAt: true,

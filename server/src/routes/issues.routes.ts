@@ -1,18 +1,21 @@
+import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
 import { IssueCategory, IssueLocationType, IssuePriority, IssueStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../config/db';
 import { env } from '../config/env';
-import { authenticateJWT, authorizeRoles } from '../middleware/auth';
-import { uploadImagesMiddleware, validateAndSaveImages } from '../middleware/upload';
-import { validateBody } from '../middleware/validate';
+import { authenticateJWT, authorizeRoles, isApproverRole } from '../middleware/auth';
+import { uploadImagesMiddleware, ValidatedUpload, validateAndSaveImages } from '../middleware/upload';
+import { validateBody, validateParams, validateQuery } from '../middleware/validate';
 import { classifyMaintenanceIssue } from '../services/aiClassifier.service';
 import {
   assignStaffToIssue,
   createMaintenanceIssue,
+  declineAssignment,
   findDuplicateIssues,
   listIssuesEDF,
+  reopenIssue,
   updateIssueStatus,
 } from '../services/issue.service';
 import { AppError } from '../utils/errors';
@@ -90,7 +93,7 @@ router.get('/issues/images/file/:filename', async (req, res, next) => {
 
     if (!img) throw new AppError(404, 'Image not found.');
 
-    const isAdmin = req.user!.role === 'ADMIN';
+    const isAdmin = isApproverRole(req.user!.role);
     const isReporter = img.issue.reportedBy === req.user!.id;
     const isAssignedStaff = img.issue.assignments.some((a) => a.staff.userId === req.user!.id);
 
@@ -133,7 +136,7 @@ router.get('/issues/track/:complaintId', async (req, res, next) => {
 
     if (!issue) throw new AppError(404, 'Complaint not found.', 'COMPLAINT_NOT_FOUND');
 
-    const isAdmin = req.user!.role === 'ADMIN';
+    const isAdmin = isApproverRole(req.user!.role);
     const isReporter = issue.reportedBy === req.user!.id;
     const isAssignedStaff = issue.assignments.some((a) => a.staff.userId === req.user!.id);
     const fullAccess = isAdmin || isReporter || isAssignedStaff;
@@ -184,13 +187,25 @@ router.get('/issues/track/:complaintId', async (req, res, next) => {
   }
 });
 
+const listIssuesQuerySchema = z.object({
+  status: z.nativeEnum(IssueStatus).optional(),
+  priority: z.nativeEnum(IssuePriority).optional(),
+  category: z.nativeEnum(IssueCategory).optional(),
+  buildingId: z.string().uuid().optional(),
+  search: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+const uuidIdParamSchema = z.object({ id: z.string().uuid() });
+
 // 5. List issues (EDF queue + role-scoped)
-router.get('/issues', async (req, res, next) => {
+router.get('/issues', validateQuery(listIssuesQuerySchema), async (req, res, next) => {
   try {
     const q = req.query as Record<string, string | undefined>;
     const issues = await listIssuesEDF({
       role: req.user!.role,
       userId: req.user!.id,
+      departmentCode: req.user!.departmentCode,
       status: q.status as IssueStatus | undefined,
       priority: q.priority as IssuePriority | undefined,
       category: q.category as IssueCategory | undefined,
@@ -206,14 +221,21 @@ router.get('/issues', async (req, res, next) => {
 
 // 6. Report new maintenance issue (multipart up to 5 images)
 router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
+  let saved: ValidatedUpload[] = [];
   try {
-    const files = req.files as Express.Multer.File[] | undefined;
-    const saved = await validateAndSaveImages(files, 'issues');
-
     const body = req.body as Record<string, string | undefined>;
     if (!body.locationType || !body.description) {
       throw new AppError(400, 'locationType and description are required.', 'VALIDATION_ERROR');
     }
+    if (!Object.values(IssueLocationType).includes(body.locationType as IssueLocationType)) {
+      throw new AppError(400, 'Invalid locationType.', 'VALIDATION_ERROR');
+    }
+    if (body.category && !Object.values(IssueCategory).includes(body.category as IssueCategory)) {
+      throw new AppError(400, 'Invalid category.', 'VALIDATION_ERROR');
+    }
+
+    const files = req.files as Express.Multer.File[] | undefined;
+    saved = await validateAndSaveImages(files, 'issues');
 
     const issue = await createMaintenanceIssue({
       reportedBy: req.user!.id,
@@ -239,12 +261,15 @@ router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
 
     res.status(201).json({ issue });
   } catch (err) {
+    if (saved.length > 0) {
+      await Promise.all(saved.map((s) => fs.promises.unlink(s.diskPath).catch(() => undefined)));
+    }
     next(err);
   }
 });
 
 // 7. Get single issue detail
-router.get('/issues/:id', async (req, res, next) => {
+router.get('/issues/:id', validateParams(uuidIdParamSchema), async (req, res, next) => {
   try {
     const issue = await prisma.maintenanceIssue.findUnique({
       where: { id: param(req.params.id) },
@@ -268,7 +293,7 @@ router.get('/issues/:id', async (req, res, next) => {
     });
     if (!issue) throw new AppError(404, 'Issue not found.');
 
-    const isAdmin = req.user!.role === 'ADMIN';
+    const isAdmin = isApproverRole(req.user!.role);
     const isReporter = issue.reportedBy === req.user!.id;
     const isAssignedStaff = issue.assignments.some((a) => a.staff.userId === req.user!.id);
     if (!isAdmin && !isReporter && !isAssignedStaff) {
@@ -284,7 +309,7 @@ router.get('/issues/:id', async (req, res, next) => {
 // 8. Admin Priority Override
 router.patch(
   '/issues/:id/priority',
-  authorizeRoles('ADMIN'),
+  authorizeRoles('ADMIN', 'DEAN', 'HOD'),
   validateBody(z.object({ priority: z.nativeEnum(IssuePriority) })),
   async (req, res, next) => {
     try {
@@ -302,12 +327,14 @@ router.patch(
 // 9. Assign / Reassign Staff
 router.post(
   '/issues/:id/assign',
-  authorizeRoles('ADMIN'),
+  authorizeRoles('ADMIN', 'DEAN', 'HOD'),
   validateBody(
     z.object({
       staffId: z.string().uuid(),
       deadline: z.string().datetime().optional(),
       overrideWorkload: z.boolean().optional(),
+      blockRoom: z.boolean().optional(),
+      maintenanceUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     })
   ),
   async (req, res, next) => {
@@ -316,8 +343,12 @@ router.post(
         issueId: param(req.params.id),
         staffId: req.body.staffId,
         assignedBy: req.user!.id,
+        actorRole: req.user!.role,
+        actorDepartmentCode: req.user!.departmentCode,
         deadline: req.body.deadline,
         overrideWorkload: req.body.overrideWorkload,
+        blockRoom: req.body.blockRoom,
+        maintenanceUntil: req.body.maintenanceUntil,
       });
       res.json(result);
     } catch (err) {
@@ -329,15 +360,18 @@ router.post(
 // 10. Update Issue Status (Assigned Staff / Admin — supports repair photo uploads)
 router.patch(
   '/issues/:id/status',
-  authorizeRoles('ADMIN', 'MAINTENANCE_STAFF'),
+  authorizeRoles('ADMIN', 'DEAN', 'HOD', 'MAINTENANCE_STAFF'),
   uploadImagesMiddleware,
   async (req, res, next) => {
+    let saved: ValidatedUpload[] = [];
     try {
-      const files = req.files as Express.Multer.File[] | undefined;
-      const saved = await validateAndSaveImages(files, 'issues');
-
       const toStatus = req.body?.status as IssueStatus;
-      if (!toStatus) throw new AppError(400, 'status is required.');
+      if (!toStatus || !Object.values(IssueStatus).includes(toStatus)) {
+        throw new AppError(400, 'Valid status is required.', 'VALIDATION_ERROR');
+      }
+
+      const files = req.files as Express.Multer.File[] | undefined;
+      saved = await validateAndSaveImages(files, 'issues');
 
       const updated = await updateIssueStatus({
         issueId: param(req.params.id),
@@ -351,15 +385,18 @@ router.patch(
 
       res.json({ issue: updated });
     } catch (err) {
+      if (saved.length > 0) {
+        await Promise.all(saved.map((s) => fs.promises.unlink(s.diskPath).catch(() => undefined)));
+      }
       next(err);
     }
   }
 );
 
-// 11. Admin Close / Reject
+// 11. Admin Close / Reject / Reopen
 router.patch(
   '/issues/:id/close',
-  authorizeRoles('ADMIN'),
+  authorizeRoles('ADMIN', 'DEAN', 'HOD'),
   validateBody(z.object({ note: z.string().optional() })),
   async (req, res, next) => {
     try {
@@ -379,7 +416,7 @@ router.patch(
 
 router.patch(
   '/issues/:id/reject',
-  authorizeRoles('ADMIN'),
+  authorizeRoles('ADMIN', 'DEAN', 'HOD'),
   validateBody(z.object({ reason: z.string().min(2) })),
   async (req, res, next) => {
     try {
@@ -397,7 +434,27 @@ router.patch(
   }
 );
 
-// 12. Staff Assignment Accept
+router.patch(
+  '/issues/:id/reopen',
+  authorizeRoles('ADMIN', 'DEAN', 'HOD'),
+  validateBody(z.object({ note: z.string().max(500).optional() })),
+  async (req, res, next) => {
+    try {
+      const updated = await reopenIssue({
+        issueId: param(req.params.id),
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        actorDepartmentCode: req.user!.departmentCode,
+        note: req.body.note,
+      });
+      res.json({ issue: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// 12. Staff Assignment Accept / Decline
 router.patch('/assignments/:id/accept', authorizeRoles('MAINTENANCE_STAFF'), async (req, res, next) => {
   try {
     const assignment = await prisma.staffAssignment.findUnique({
@@ -422,5 +479,23 @@ router.patch('/assignments/:id/accept', authorizeRoles('MAINTENANCE_STAFF'), asy
     next(err);
   }
 });
+
+router.patch(
+  '/assignments/:id/decline',
+  authorizeRoles('MAINTENANCE_STAFF'),
+  validateBody(z.object({ reason: z.string().trim().min(1, 'Decline reason is required').max(500) })),
+  async (req, res, next) => {
+    try {
+      const result = await declineAssignment({
+        assignmentId: param(req.params.id),
+        actorId: req.user!.id,
+        reason: req.body.reason,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

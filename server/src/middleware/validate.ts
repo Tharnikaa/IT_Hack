@@ -24,3 +24,15 @@ export function validateQuery<T>(schema: ZodSchema<T>) {
     next();
   };
 }
+
+export function validateParams<T>(schema: ZodSchema<T>) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const parsed = schema.safeParse(req.params);
+    if (!parsed.success) {
+      next(parsed.error);
+      return;
+    }
+    req.params = parsed.data as Record<string, string>;
+    next();
+  };
+}

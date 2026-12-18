@@ -1,39 +1,36 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
 import { AppShell } from './layouts/AppShell';
-import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/auth/AuthPages';
-import { FloorMapPage } from './pages/shared/FloorMapPage';
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
-import { BuildingsPage, ClassroomsPage } from './pages/admin/ClassroomsPage';
-import { AdminBookingsPage } from './pages/admin/AdminBookingsPage';
-import { AdminMaintenancePage } from './pages/admin/AdminMaintenancePage';
-import {
-  AdminAnalyticsPage,
-  AdminStaffPage,
-  AdminUsersPage,
-} from './pages/admin/AdminUsersAndAnalyticsPage';
-import {
-  BookClassroomPage,
-  ExploreClassroomsPage,
-  FacultyDashboardPage,
-  MyBookingsPage,
-} from './pages/faculty/FacultyPages';
-import {
-  MyReportedIssuesPage,
-  ReportIssuePage,
-  StudentDashboardPage,
-} from './pages/student/StudentPages';
-import { StaffDashboardPage, StaffTasksPage } from './pages/staff/StaffPages';
-import {
-  HelpSupportPage,
-  NotificationsPage,
-  ProfilePage,
-  SettingsPage,
-} from './pages/shared/AccountPages';
 import { UserRole } from './types';
+
+const LoginPage = lazy(() => import('./pages/auth/AuthPages').then((m) => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import('./pages/auth/AuthPages').then((m) => ({ default: m.RegisterPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
+const FloorMapPage = lazy(() => import('./pages/shared/FloorMapPage').then((m) => ({ default: m.FloorMapPage })));
+const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })));
+const BuildingsPage = lazy(() => import('./pages/admin/ClassroomsPage').then((m) => ({ default: m.BuildingsPage })));
+const ClassroomsPage = lazy(() => import('./pages/admin/ClassroomsPage').then((m) => ({ default: m.ClassroomsPage })));
+const AdminBookingsPage = lazy(() => import('./pages/admin/AdminBookingsPage').then((m) => ({ default: m.AdminBookingsPage })));
+const AdminMaintenancePage = lazy(() => import('./pages/admin/AdminMaintenancePage').then((m) => ({ default: m.AdminMaintenancePage })));
+const AdminAnalyticsPage = lazy(() => import('./pages/admin/AdminUsersAndAnalyticsPage').then((m) => ({ default: m.AdminAnalyticsPage })));
+const AdminStaffPage = lazy(() => import('./pages/admin/AdminUsersAndAnalyticsPage').then((m) => ({ default: m.AdminStaffPage })));
+const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersAndAnalyticsPage').then((m) => ({ default: m.AdminUsersPage })));
+const FacultyDashboardPage = lazy(() => import('./pages/faculty/FacultyPages').then((m) => ({ default: m.FacultyDashboardPage })));
+const ExploreClassroomsPage = lazy(() => import('./pages/faculty/FacultyPages').then((m) => ({ default: m.ExploreClassroomsPage })));
+const BookClassroomPage = lazy(() => import('./pages/faculty/FacultyPages').then((m) => ({ default: m.BookClassroomPage })));
+const MyBookingsPage = lazy(() => import('./pages/faculty/FacultyPages').then((m) => ({ default: m.MyBookingsPage })));
+const StudentDashboardPage = lazy(() => import('./pages/student/StudentPages').then((m) => ({ default: m.StudentDashboardPage })));
+const ReportIssuePage = lazy(() => import('./pages/student/StudentPages').then((m) => ({ default: m.ReportIssuePage })));
+const MyReportedIssuesPage = lazy(() => import('./pages/student/StudentPages').then((m) => ({ default: m.MyReportedIssuesPage })));
+const StaffDashboardPage = lazy(() => import('./pages/staff/StaffPages').then((m) => ({ default: m.StaffDashboardPage })));
+const StaffTasksPage = lazy(() => import('./pages/staff/StaffPages').then((m) => ({ default: m.StaffTasksPage })));
+const NotificationsPage = lazy(() => import('./pages/shared/AccountPages').then((m) => ({ default: m.NotificationsPage })));
+const ProfilePage = lazy(() => import('./pages/shared/AccountPages').then((m) => ({ default: m.ProfilePage })));
+const SettingsPage = lazy(() => import('./pages/shared/AccountPages').then((m) => ({ default: m.SettingsPage })));
+const HelpSupportPage = lazy(() => import('./pages/shared/AccountPages').then((m) => ({ default: m.HelpSupportPage })));
 
 const ROLE_HOME: Record<UserRole, string> = {
   DEAN: '/admin',
@@ -69,7 +66,14 @@ export const App: React.FC = () => {
       <AuthProvider>
         <DataProvider>
           <BrowserRouter>
-            <Routes>
+            <Suspense
+              fallback={
+                <div className="min-h-screen flex items-center justify-center text-body-sm text-secondary-text">
+                  Loading Campus360...
+                </div>
+              }
+            >
+              <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -118,7 +122,8 @@ export const App: React.FC = () => {
               </Route>
 
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+              </Routes>
+            </Suspense>
           </BrowserRouter>
         </DataProvider>
       </AuthProvider>

@@ -65,12 +65,12 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
     if (selectedRole === 'STUDENT') {
-      const res = loginStudentByRegNumber(regNumber, studentDept);
+      const res = await loginStudentByRegNumber(regNumber, studentDept);
       if (!res.ok) {
         setError(res.error || 'Invalid registration number.');
         return;
@@ -79,7 +79,7 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    const res = loginWithCredentials(selectedRole, username, password);
+    const res = await loginWithCredentials(selectedRole, username, password);
     if (!res.ok) {
       setError(res.error || 'Invalid username or password.');
       return;
@@ -278,8 +278,8 @@ export const LoginPage: React.FC = () => {
                 <button
                   key={u.id}
                   type="button"
-                  onClick={() => {
-                    loginAsRole(u.role, u.departmentCode, u.id);
+                  onClick={async () => {
+                    await loginAsRole(u.role, u.departmentCode, u.id);
                     navigate(ROLE_HOME[u.role]);
                   }}
                   className="px-2.5 py-1 rounded-DEFAULT border border-light-outline dark:border-dark-outline bg-light-surface-container-low dark:bg-dark-surface-container text-[11px] hover:border-accent-teal transition-colors"
@@ -315,9 +315,9 @@ export const RegisterPage: React.FC = () => {
   const [departmentCode, setDepartmentCode] = useState<DepartmentCode>('IT');
   const [phone, setPhone] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    register({ fullName, email, regNumber, departmentCode, phone });
+    await register({ fullName, email, regNumber, departmentCode, phone });
     navigate('/student');
   };
 

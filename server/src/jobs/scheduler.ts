@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { prisma } from '../config/db';
-import { dateStrToPgDate, getCampusNow, hhmmToPgTime } from '../utils/time';
+import { createNotification, notifyAdmins } from '../services/notification.service';
+import { dateStrToPgDate, getCampusNow, hhmmToPgTime, pgDateToString, pgTimeToHHmm } from '../utils/time';
 
 export async function completeExpiredBookings(now: Date = new Date()): Promise<number> {
   const campusNow = getCampusNow(now);
@@ -24,15 +25,153 @@ export async function completeExpiredBookings(now: Date = new Date()): Promise<n
   return result.count;
 }
 
+export async function expirePendingBookings(now: Date = new Date()): Promise<number> {
+  const campusNow = getCampusNow(now);
+  const todayPg = dateStrToPgDate(campusNow.dateStr);
+  const nowTimePg = hhmmToPgTime(campusNow.timeStr);
+
+  const expired = await prisma.booking.findMany({
+    where: {
+      status: 'PENDING_APPROVAL',
+      OR: [
+        { bookingDate: { lt: todayPg } },
+        {
+          bookingDate: todayPg,
+          startTime: { lte: nowTimePg },
+        },
+      ],
+    },
+    include: { classroom: { select: { roomCode: true } } },
+  });
+
+  if (expired.length === 0) return 0;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.booking.updateMany({
+      where: { id: { in: expired.map((b) => b.id) } },
+      data: {
+        status: 'CANCELLED',
+        cancellationReason: 'Expired without approval before start time.',
+      },
+    });
+
+    for (const b of expired) {
+      await createNotification(
+        {
+          userId: b.userId,
+          type: 'BOOKING_CANCELLED',
+          title: 'Booking Request Expired',
+          message: `Your pending request for ${b.classroom.roomCode} on ${pgDateToString(b.bookingDate)} (${pgTimeToHHmm(b.startTime)}–${pgTimeToHHmm(b.endTime)}) expired without approval.`,
+          referenceType: 'BOOKING',
+          referenceId: b.id,
+        },
+        tx
+      );
+    }
+  });
+
+  return expired.length;
+}
+
+export async function sendOverdueIssueAlerts(now: Date = new Date()): Promise<number> {
+  const overdueAssignments = await prisma.staffAssignment.findMany({
+    where: {
+      assignmentStatus: { in: ['ASSIGNED', 'ACCEPTED', 'ON_HOLD'] },
+      deadline: { lt: now },
+      overdueNotifiedAt: null,
+      issue: { status: { in: ['PENDING', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD'] } },
+    },
+    include: {
+      issue: { include: { classroom: { select: { departmentCode: true } } } },
+      staff: { include: { user: { select: { fullName: true } } } },
+    },
+  });
+
+  if (overdueAssignments.length === 0) return 0;
+
+  for (const a of overdueAssignments) {
+    await prisma.$transaction(async (tx) => {
+      await tx.staffAssignment.update({
+        where: { id: a.id },
+        data: { overdueNotifiedAt: now },
+      });
+      await notifyAdmins(
+        {
+          type: 'ISSUE_OVERDUE',
+          title: `Overdue Issue (${a.issue.complaintId})`,
+          message: `Issue ${a.issue.complaintId} (${a.issue.priority}) assigned to ${a.staff.user.fullName} has passed its SLA deadline.`,
+          referenceType: 'ISSUE',
+          referenceId: a.issueId,
+          departmentCode: a.issue.classroom?.departmentCode,
+        },
+        tx
+      );
+    });
+  }
+
+  return overdueAssignments.length;
+}
+
+export async function sendCriticalUnassignedAlerts(now: Date = new Date()): Promise<number> {
+  const threshold = new Date(now.getTime() - 30 * 60 * 1000);
+
+  const criticalPending = await prisma.maintenanceIssue.findMany({
+    where: {
+      status: 'PENDING',
+      priority: 'CRITICAL',
+      createdAt: { lte: threshold },
+      unassignedAlertAt: null,
+      assignments: {
+        none: { assignmentStatus: { in: ['ASSIGNED', 'ACCEPTED', 'ON_HOLD'] } },
+      },
+    },
+    include: {
+      building: { select: { name: true } },
+      classroom: { select: { roomCode: true, departmentCode: true } },
+    },
+  });
+
+  if (criticalPending.length === 0) return 0;
+
+  for (const issue of criticalPending) {
+    await prisma.$transaction(async (tx) => {
+      await tx.maintenanceIssue.update({
+        where: { id: issue.id },
+        data: { unassignedAlertAt: now },
+      });
+      await notifyAdmins(
+        {
+          type: 'ISSUE_UNASSIGNED_ALERT',
+          title: `CRITICAL Unassigned Alert (${issue.complaintId})`,
+          message: `CRITICAL issue ${issue.complaintId} in ${issue.classroom?.roomCode ?? issue.building.name} has been unassigned for over 30 minutes.`,
+          referenceType: 'ISSUE',
+          referenceId: issue.id,
+          departmentCode: issue.classroom?.departmentCode,
+        },
+        tx
+      );
+    });
+  }
+
+  return criticalPending.length;
+}
+
 export function startScheduler(): cron.ScheduledTask {
   return cron.schedule('* * * * *', async () => {
     try {
-      const count = await completeExpiredBookings();
-      if (count > 0) {
-        console.log(`[Scheduler] Marked ${count} finished booking(s) as COMPLETED.`);
+      const [completed, expiredPending, overdueCount, criticalAlerts] = await Promise.all([
+        completeExpiredBookings(),
+        expirePendingBookings(),
+        sendOverdueIssueAlerts(),
+        sendCriticalUnassignedAlerts(),
+      ]);
+      if (completed + expiredPending + overdueCount + criticalAlerts > 0) {
+        console.log(
+          `[Scheduler] completed=${completed}, expiredPending=${expiredPending}, overdueAlerts=${overdueCount}, criticalUnassigned=${criticalAlerts}`
+        );
       }
     } catch (err) {
-      console.error('[Scheduler] Error completing expired bookings:', err);
+      console.error('[Scheduler] Error running scheduled jobs:', err);
     }
   });
 }

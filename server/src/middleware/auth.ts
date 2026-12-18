@@ -11,7 +11,16 @@ export interface AuthenticatedUser {
   role: UserRole;
   fullName: string;
   department: string | null;
+  departmentCode: string | null;
   tokenVersion: number;
+}
+
+export function isCampusAdmin(role: UserRole): boolean {
+  return role === 'ADMIN' || role === 'DEAN';
+}
+
+export function isApproverRole(role: UserRole): boolean {
+  return role === 'ADMIN' || role === 'DEAN' || role === 'HOD';
 }
 
 declare global {
@@ -40,6 +49,7 @@ export async function authenticateJWT(req: Request, _res: Response, next: NextFu
         role: true,
         fullName: true,
         department: true,
+        departmentCode: true,
         isActive: true,
         tokenVersion: true,
       },
@@ -59,6 +69,7 @@ export async function authenticateJWT(req: Request, _res: Response, next: NextFu
       role: user.role,
       fullName: user.fullName,
       department: user.department,
+      departmentCode: user.departmentCode,
       tokenVersion: user.tokenVersion,
     };
 

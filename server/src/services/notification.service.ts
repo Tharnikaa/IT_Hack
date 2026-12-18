@@ -18,16 +18,24 @@ export async function createNotification(
     select: { role: true },
   });
 
-  // Faculty should only receive classroom allocated (BOOKING_CONFIRMED) notifications.
-  if (recipient?.role === UserRole.FACULTY && params.type !== NotificationType.BOOKING_CONFIRMED) {
+  // Faculty should receive booking lifecycle notifications (allocated, rejected, cancelled).
+  const facultyAllowedTypes: NotificationType[] = [
+    NotificationType.BOOKING_CONFIRMED,
+    NotificationType.BOOKING_REJECTED,
+    NotificationType.BOOKING_CANCELLED,
+  ];
+  if (recipient?.role === UserRole.FACULTY && !facultyAllowedTypes.includes(params.type)) {
     return null;
   }
 
-  // Students should only receive classroom allocated and their reported issue notifications.
+  // Students should receive booking outcomes and their reported issue notifications.
   const studentAllowedTypes: NotificationType[] = [
     NotificationType.BOOKING_CONFIRMED,
+    NotificationType.BOOKING_REJECTED,
+    NotificationType.BOOKING_CANCELLED,
     NotificationType.ISSUE_STATUS_UPDATED,
     NotificationType.ISSUE_RESOLVED,
+    NotificationType.ISSUE_REOPENED,
   ];
   if (recipient?.role === UserRole.STUDENT && !studentAllowedTypes.includes(params.type)) {
     return null;
@@ -60,12 +68,21 @@ export async function notifyAdmins(
     message: string;
     referenceType?: NotificationRefType;
     referenceId?: string;
+    departmentCode?: string | null;
   },
   tx?: Prisma.TransactionClient
 ) {
   const client = tx ?? prisma;
   const admins = await client.user.findMany({
-    where: { role: UserRole.ADMIN, isActive: true },
+    where: {
+      isActive: true,
+      OR: [
+        { role: { in: [UserRole.ADMIN, UserRole.DEAN] } },
+        ...(params.departmentCode
+          ? [{ role: UserRole.HOD, departmentCode: params.departmentCode }]
+          : []),
+      ],
+    },
     select: { id: true },
   });
 

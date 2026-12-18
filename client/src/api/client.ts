@@ -53,10 +53,15 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   // Auth
-  login: (email: string, password: string) =>
+  login: (identifier: string, password: string) =>
     request<{ token: string; user: Record<string, unknown> }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier, password }),
+    }),
+  loginStudentByReg: (regNumber: string) =>
+    request<{ token: string; user: Record<string, unknown> }>('/api/auth/student-reg', {
+      method: 'POST',
+      body: JSON.stringify({ regNumber }),
     }),
   register: (payload: { fullName: string; email: string; password: string; department?: string; phone?: string }) =>
     request<{ token: string; user: Record<string, unknown> }>('/api/auth/register', {
@@ -132,6 +137,28 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ reason }),
     }),
+  approveBooking: (bookingId: string) =>
+    request<{ booking: unknown }>(`/api/bookings/${bookingId}/approve`, {
+      method: 'PATCH',
+    }),
+  rejectBooking: (bookingId: string, reason: string) =>
+    request<{ booking: unknown }>(`/api/bookings/${bookingId}/reject`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    }),
+  updateClassroomStatus: (
+    classroomId: string,
+    payload: {
+      status: 'ACTIVE' | 'UNDER_MAINTENANCE';
+      maintenanceUntil?: string;
+      confirmCancelBookings?: boolean;
+      reason?: string;
+    }
+  ) =>
+    request<{ classroom: unknown; cancelledBookingsCount?: number }>(`/api/classrooms/${classroomId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   // Maintenance Issues
   classifyIssue: (formData: FormData) =>
@@ -172,6 +199,38 @@ export const api = {
       method: 'PATCH',
       body: formData,
     }),
+  reopenIssue: (issueId: string, note?: string) =>
+    request<{ issue: unknown }>(`/api/issues/${issueId}/reopen`, {
+      method: 'PATCH',
+      body: JSON.stringify({ note }),
+    }),
+  declineAssignment: (assignmentId: string, reason: string) =>
+    request<Record<string, unknown>>(`/api/assignments/${assignmentId}/decline`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    }),
+  getStaff: () => request<{ staff: unknown[] }>('/api/staff'),
+  getUsers: () => request<{ users: unknown[] }>('/api/users'),
+  getStaffSuggestions: (issueId: string) =>
+    request<{ issueId: string; suggestions: unknown[] }>(`/api/staff/suggestions?issueId=${encodeURIComponent(issueId)}`),
+  importStudentsExcel: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{
+      importedCount: number;
+      updatedCount: number;
+      skippedCount: number;
+      totalProcessed: number;
+      errors: Array<{ row: number; reason: string }>;
+    }>('/api/users/import-students', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  getMaintenanceTrends: (days = 14) =>
+    request<Record<string, unknown>>(`/api/analytics/maintenance-trends?days=${days}`),
+  getStaffPerformance: () =>
+    request<Record<string, unknown>>('/api/analytics/staff-performance'),
 
   // Analytics & Notifications
   getAnalyticsOverview: () => request<Record<string, unknown>>('/api/analytics/overview'),

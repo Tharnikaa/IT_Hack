@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/db';
 import { authenticateJWT, authorizeRoles } from '../middleware/auth';
-import { validateBody } from '../middleware/validate';
+import { validateBody, validateParams, validateQuery } from '../middleware/validate';
 import { getFloorMap } from '../services/classroom.service';
 import { AppError, UnprocessableError } from '../utils/errors';
 import { param } from '../utils/params';
@@ -134,7 +134,21 @@ router.get('/floors/:id', async (req, res, next) => {
   }
 });
 
-router.get('/floors/:floorId/map', async (req, res, next) => {
+const floorMapQuerySchema = z.object({
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid calendar date')
+    .optional(),
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+});
+
+router.get(
+  '/floors/:floorId/map',
+  validateParams(z.object({ floorId: z.string().uuid() })),
+  validateQuery(floorMapQuerySchema),
+  async (req, res, next) => {
   try {
     const { date, startTime, endTime } = req.query as Record<string, string | undefined>;
     const mapData = await getFloorMap(param(req.params.floorId), { date, startTime, endTime });

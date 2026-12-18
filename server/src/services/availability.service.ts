@@ -43,6 +43,7 @@ export function computeRoomAvailability(
   confirmedBookingsForDate: SimpleBookingInterval[],
   options?: {
     slot?: { startTime: string; endTime: string };
+    isDayPreview?: boolean;
     now?: Date;
     lookaheadMinutes?: number;
   }
@@ -87,6 +88,23 @@ export function computeRoomAvailability(
             title: next.title,
             startTime: minutesToTime(next.start),
             endTime: minutesToTime(next.end),
+          }
+        : null,
+    };
+  }
+
+  // Day-preview mode (non-today date without slot times): never use today's clock
+  if (options?.isDayPreview) {
+    const first = intervals[0] ?? null;
+    return {
+      computedStatus: intervals.length > 0 ? 'RESERVED' : 'AVAILABLE',
+      activeBooking: null,
+      nextBooking: first
+        ? {
+            id: first.id,
+            title: first.title,
+            startTime: minutesToTime(first.start),
+            endTime: minutesToTime(first.end),
           }
         : null,
     };

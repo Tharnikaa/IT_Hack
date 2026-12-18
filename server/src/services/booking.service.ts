@@ -14,6 +14,7 @@ import {
   timeToMinutes,
 } from '../utils/time';
 import { findFreeSlots, nearestSlots } from './availability.service';
+import { isApproverRole, isCampusAdmin } from '../middleware/auth';
 import { searchClassrooms } from './classroom.service';
 import { createNotification, notifyAdmins } from './notification.service';
 
@@ -65,7 +66,7 @@ export function validateBookingRules(input: {
     );
   }
 
-  if (input.userRole !== 'ADMIN' && durationMin > ALGO.booking.maxHours * 60) {
+  if (!isApproverRole(input.userRole) && durationMin > ALGO.booking.maxHours * 60) {
     throw new AppError(
       400,
       `Maximum booking duration is ${ALGO.booking.maxHours} hours.`,
@@ -388,19 +389,20 @@ export async function cancelBooking(params: {
     throw new AppError(404, 'Booking not found.', 'BOOKING_NOT_FOUND');
   }
 
-  if (params.actorRole !== 'ADMIN' && booking.userId !== params.actorId) {
+  const isApprover = isApproverRole(params.actorRole);
+  if (!isApprover && booking.userId !== params.actorId) {
     throw new AppError(403, 'You can only cancel your own bookings.', 'FORBIDDEN');
   }
 
-  if (params.actorRole === 'ADMIN' && !params.reason?.trim()) {
-    throw new AppError(400, 'Cancellation reason is required for Admin cancellations.', 'REASON_REQUIRED');
+  if (isApprover && booking.userId !== params.actorId && !params.reason?.trim()) {
+    throw new AppError(400, 'Cancellation reason is required for Admin/HOD cancellations.', 'REASON_REQUIRED');
   }
 
   if (booking.status === 'CANCELLED' || booking.status === 'COMPLETED' || booking.status === 'REJECTED') {
     throw new UnprocessableError(`Cannot cancel a booking in ${booking.status} status.`, 'INVALID_BOOKING_STATE');
   }
 
-  if (params.actorRole !== 'ADMIN') {
+  if (!isApprover) {
     const campusNow = getCampusNow();
     const bookingDateStr = pgDateToString(booking.bookingDate);
     const startMin = pgTimeToMinutes(booking.startTime);
@@ -436,6 +438,177 @@ export async function cancelBooking(params: {
         tx
       );
     }
+
+    return res;
+  });
+
+  return formatBooking(updated);
+}
+
+export async function approveBooking(params: {
+  bookingId: string;
+  actorId: string;
+  actorRole: UserRole;
+  actorDepartmentCode?: string | null;
+}) {
+  const existing = await prisma.booking.findUnique({
+    where: { id: params.bookingId },
+    include: { classroom: true, user: true },
+  });
+  if (!existing) {
+    throw new AppError(404, 'Booking not found.', 'BOOKING_NOT_FOUND');
+  }
+
+  if (
+    params.actorRole === 'HOD' &&
+    (!params.actorDepartmentCode || existing.classroom.departmentCode !== params.actorDepartmentCode)
+  ) {
+    throw new AppError(403, 'HODs can only approve bookings for their own department rooms.', 'FORBIDDEN');
+  }
+
+  if (existing.status !== 'PENDING_APPROVAL') {
+    throw new UnprocessableError(
+      `Only PENDING_APPROVAL bookings can be approved (current: ${existing.status}).`,
+      'INVALID_BOOKING_STATE'
+    );
+  }
+
+  if (existing.classroom.status === 'UNDER_MAINTENANCE') {
+    throw new ConflictError(
+      `Room ${existing.classroom.roomCode} is currently under maintenance.`,
+      undefined,
+      'ROOM_UNDER_MAINTENANCE'
+    );
+  }
+
+  const bookingDateStr = pgDateToString(existing.bookingDate);
+  const startTimeStr = pgTimeToHHmm(existing.startTime);
+  const endTimeStr = pgTimeToHHmm(existing.endTime);
+
+  const updated = await withRetry(async () => {
+    return prisma.$transaction(
+      async (tx) => {
+        const conflict = await tx.booking.findFirst({
+          where: {
+            id: { not: existing.id },
+            classroomId: existing.classroomId,
+            bookingDate: existing.bookingDate,
+            status: 'CONFIRMED',
+            startTime: { lt: existing.endTime },
+            endTime: { gt: existing.startTime },
+          },
+        });
+
+        if (conflict) {
+          const alternatives = await computeAlternatives(
+            existing.classroomId,
+            bookingDateStr,
+            startTimeStr,
+            endTimeStr,
+            existing.expectedAttendees ?? undefined
+          );
+          throw new ConflictError(
+            'Time slot is no longer available due to a confirmed booking.',
+            { alternatives },
+            'BOOKING_CONFLICT'
+          );
+        }
+
+        const res = await tx.booking.update({
+          where: { id: existing.id },
+          data: {
+            status: 'CONFIRMED',
+            approvedBy: params.actorId,
+          },
+          include: {
+            classroom: { select: { roomCode: true, roomNumber: true, seatingCapacity: true } },
+            user: { select: { fullName: true, email: true, role: true, department: true } },
+          },
+        });
+
+        await createNotification(
+          {
+            userId: existing.userId,
+            type: 'BOOKING_CONFIRMED',
+            title: 'Booking Request Approved',
+            message: `Your booking for ${existing.classroom.roomCode} on ${bookingDateStr} (${startTimeStr}–${endTimeStr}) was approved.`,
+            referenceType: 'BOOKING',
+            referenceId: existing.id,
+          },
+          tx
+        );
+
+        return res;
+      },
+      { isolationLevel: 'Serializable' }
+    );
+  });
+
+  return formatBooking(updated);
+}
+
+export async function rejectBooking(params: {
+  bookingId: string;
+  actorId: string;
+  actorRole: UserRole;
+  actorDepartmentCode?: string | null;
+  reason: string;
+}) {
+  if (!params.reason?.trim()) {
+    throw new AppError(400, 'Rejection reason is required.', 'REASON_REQUIRED');
+  }
+
+  const existing = await prisma.booking.findUnique({
+    where: { id: params.bookingId },
+    include: { classroom: true },
+  });
+  if (!existing) {
+    throw new AppError(404, 'Booking not found.', 'BOOKING_NOT_FOUND');
+  }
+
+  if (
+    params.actorRole === 'HOD' &&
+    (!params.actorDepartmentCode || existing.classroom.departmentCode !== params.actorDepartmentCode)
+  ) {
+    throw new AppError(403, 'HODs can only reject bookings for their own department rooms.', 'FORBIDDEN');
+  }
+
+  if (existing.status !== 'PENDING_APPROVAL') {
+    throw new UnprocessableError(
+      `Only PENDING_APPROVAL bookings can be rejected (current: ${existing.status}).`,
+      'INVALID_BOOKING_STATE'
+    );
+  }
+
+  const bookingDateStr = pgDateToString(existing.bookingDate);
+  const startTimeStr = pgTimeToHHmm(existing.startTime);
+  const endTimeStr = pgTimeToHHmm(existing.endTime);
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const res = await tx.booking.update({
+      where: { id: existing.id },
+      data: {
+        status: 'REJECTED',
+        approvedBy: params.actorId,
+        rejectionReason: params.reason.trim(),
+      },
+      include: {
+        classroom: { select: { roomCode: true, roomNumber: true, seatingCapacity: true } },
+        user: { select: { fullName: true, email: true, role: true, department: true } },
+      },
+    });
+
+    await createNotification(
+      {
+        userId: existing.userId,
+        type: 'BOOKING_REJECTED',
+        title: 'Booking Request Rejected',
+        message: `Your booking for ${existing.classroom.roomCode} on ${bookingDateStr} (${startTimeStr}–${endTimeStr}) was rejected. Reason: ${params.reason.trim()}`,
+        referenceType: 'BOOKING',
+        referenceId: existing.id,
+      },
+      tx
+    );
 
     return res;
   });

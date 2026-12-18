@@ -28,12 +28,12 @@ describe('Notification Service - Faculty Filter', () => {
     expect(res).toEqual({ id: 'notif-1' });
   });
 
-  it('skips non-classroom-allocated notifications for FACULTY', async () => {
+  it('skips non-booking notifications for FACULTY', async () => {
     const blockedTypes: NotificationType[] = [
-      NotificationType.BOOKING_CANCELLED,
-      NotificationType.BOOKING_REJECTED,
+      NotificationType.BOOKING_REQUESTED,
       NotificationType.ISSUE_STATUS_UPDATED,
       NotificationType.ISSUE_RESOLVED,
+      NotificationType.ISSUE_OVERDUE,
     ];
 
     for (const type of blockedTypes) {
@@ -52,11 +52,14 @@ describe('Notification Service - Faculty Filter', () => {
     }
   });
 
-  it('allows classroom allocated and reported issue notifications for STUDENT, and blocks others', async () => {
+  it('allows booking outcome and reported issue notifications for STUDENT, and blocks others', async () => {
     const allowedForStudent: NotificationType[] = [
       NotificationType.BOOKING_CONFIRMED,
+      NotificationType.BOOKING_REJECTED,
+      NotificationType.BOOKING_CANCELLED,
       NotificationType.ISSUE_STATUS_UPDATED,
       NotificationType.ISSUE_RESOLVED,
+      NotificationType.ISSUE_REOPENED,
     ];
     for (const type of allowedForStudent) {
       const { tx, create } = makeMockTx(UserRole.STUDENT);
@@ -73,8 +76,6 @@ describe('Notification Service - Faculty Filter', () => {
     }
 
     const blockedForStudent: NotificationType[] = [
-      NotificationType.BOOKING_CANCELLED,
-      NotificationType.BOOKING_REJECTED,
       NotificationType.BOOKING_REQUESTED,
       NotificationType.ISSUE_ASSIGNED,
       NotificationType.ISSUE_OVERDUE,
