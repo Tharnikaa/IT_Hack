@@ -539,7 +539,7 @@ export async function listIssuesEDF(params: {
       FROM staff_assignments sa
       WHERE sa.issue_id = i.id
         AND sa.assignment_status IN ('ASSIGNED', 'ACCEPTED', 'ON_HOLD', 'COMPLETED')
-      ORDER BY sa.assigned_at DESC
+      ORDER BY sa.created_at DESC
       LIMIT 1
     ) a ON true
     LEFT JOIN maintenance_staff ms ON ms.id = a.staff_id

@@ -206,19 +206,50 @@ async function main() {
     },
   });
 
-  await prisma.user.upsert({
-    where: { email: '2023506001@mitindia.edu' },
-    update: { regNumber: '2023506001', departmentCode: 'IT' },
-    create: {
-      fullName: 'Divya Krishnan',
+  const demoStudents = [
+    {
+      fullName: 'Jeyram S.',
       regNumber: '2023506001',
       email: '2023506001@mitindia.edu',
-      passwordHash,
-      role: UserRole.STUDENT,
       department: 'Information Technology',
       departmentCode: 'IT',
     },
-  });
+    {
+      fullName: 'Ananya Venkatesh',
+      regNumber: '2023505014',
+      email: '2023505014@mitindia.edu',
+      department: 'Computer Technology',
+      departmentCode: 'CT',
+    },
+    {
+      fullName: 'Pranav Krishnan',
+      regNumber: '2023501008',
+      email: '2023501008@mitindia.edu',
+      department: 'Aeronautical Engineering',
+      departmentCode: 'AE',
+    },
+  ];
+
+  for (const s of demoStudents) {
+    await prisma.user.upsert({
+      where: { email: s.email },
+      update: {
+        fullName: s.fullName,
+        regNumber: s.regNumber,
+        department: s.department,
+        departmentCode: s.departmentCode,
+      },
+      create: {
+        fullName: s.fullName,
+        regNumber: s.regNumber,
+        email: s.email,
+        passwordHash,
+        role: UserRole.STUDENT,
+        department: s.department,
+        departmentCode: s.departmentCode,
+      },
+    });
+  }
 
   const staff1 = await prisma.maintenanceStaff.upsert({
     where: { userId: staffUser1.id },
