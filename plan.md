@@ -40,7 +40,7 @@ flowchart LR
 | **Backend** | Node.js, Express.js, TypeScript | Modular REST API & WebSocket server |
 | **Database** | PostgreSQL + Prisma ORM | Normalized relational schema & migrations |
 | **Auth & Security** | JWT (`jsonwebtoken`), `bcryptjs`, `zod` | Stateless auth, password hashing, input validation |
-| **File Uploads** | `multer` + Cloudinary SDK (with local fallback) | Classroom photos & maintenance issue/repair images |
+| **File Uploads** | `multer` + local `/uploads` static serving (optional Cloudinary) | Classroom photos & maintenance issue/repair images (max 5 MB, JPEG/PNG/WebP) |
 
 ### Repository Structure
 ```text
@@ -110,8 +110,8 @@ erDiagram
    - Unique Constraint: `(building_id, floor_number)`.
 
 4. **`classrooms`**
-   - `id` (UUID, PK), `room_code` (VARCHAR, UNIQUE — e.g., `CSB-101`), `room_number` (VARCHAR), `floor_id` (UUID, FK -> `floors.id` ON DELETE CASCADE), `seating_capacity` (INT), `room_type` (ENUM: `LECTURE_HALL`, `LAB`, `SEMINAR_ROOM`, `AUDITORIUM`), `status` (ENUM: `AVAILABLE`, `OCCUPIED`, `RESERVED`, `UNDER_MAINTENANCE`), `photo_urls` (JSONB / TEXT[]), `map_x` (INT), `map_y` (INT), `map_width` (INT), `map_height` (INT), `created_at`, `updated_at`.
-   - Note: `map_x`, `map_y`, `map_width`, `map_height` store coordinates for rendering interactive floor maps.
+   - `id` (UUID, PK), `room_code` (VARCHAR, UNIQUE — e.g., `CSB-101`), `room_number` (VARCHAR), `floor_id` (UUID, FK -> `floors.id` ON DELETE CASCADE), `seating_capacity` (INT), `room_type` (ENUM: `LECTURE_HALL`, `LAB`, `SEMINAR_ROOM`, `AUDITORIUM`), `status` (ENUM: `ACTIVE`, `UNDER_MAINTENANCE`), `photo_urls` (TEXT[] / `String[]` in Prisma), `map_x` (INT, nullable), `map_y` (INT, nullable), `map_width` (INT, nullable), `map_height` (INT, nullable), `created_at`, `updated_at`.
+   - Note: `classrooms.status` stores only the room's operational state (`ACTIVE` vs `UNDER_MAINTENANCE`). Live availability (`AVAILABLE`, `OCCUPIED`, `RESERVED`) is **computed dynamically** from `bookings` for the current time or requested time slot. `map_x`, `map_y`, `map_width`, `map_height` store optional coordinates for the interactive floor map (unpositioned rooms fall back to a floor card grid).
    - Index: `(floor_id, status)`, `seating_capacity`.
 
 5. **`classroom_facilities`**
@@ -119,11 +119,12 @@ erDiagram
    - Unique Constraint: `(classroom_id, facility_name)`.
 
 6. **`bookings`**
-   - `id` (UUID, PK), `classroom_id` (UUID, FK -> `classrooms.id` ON DELETE CASCADE), `user_id` (UUID, FK -> `users.id` ON DELETE CASCADE), `title` (VARCHAR — e.g., `CS301 Lecture`), `purpose` (TEXT), `booking_date` (DATE), `start_time` (TIME / TIMESTAMP), `end_time` (TIME / TIMESTAMP), `status` (ENUM: `PENDING_APPROVAL`, `CONFIRMED`, `REJECTED`, `CANCELLED`, `COMPLETED`), `approved_by` (UUID, FK -> `users.id`, nullable), `rejection_reason` (TEXT, nullable), `created_at`, `updated_at`.
+   - `id` (UUID, PK), `classroom_id` (UUID, FK -> `classrooms.id` ON DELETE CASCADE), `user_id` (UUID, FK -> `users.id` ON DELETE CASCADE), `title` (VARCHAR — e.g., `CS301 Lecture`), `purpose` (TEXT), `booking_date` (DATE), `start_time` (TIME), `end_time` (TIME), `status` (ENUM: `PENDING_APPROVAL`, `CONFIRMED`, `REJECTED`, `CANCELLED`, `COMPLETED`), `approved_by` (UUID, FK -> `users.id`, nullable), `rejection_reason` (TEXT, nullable), `created_at`, `updated_at`.
+   - Constraint: `CHECK (end_time > start_time)`.
    - Indexes: `(classroom_id, booking_date, status)`, `(user_id, booking_date)`.
 
 7. **`maintenance_issues`**
-   - `id` (UUID, PK), `complaint_id` (VARCHAR, UNIQUE — e.g., `CMP-2026-0042`), `reported_by` (UUID, FK -> `users.id`), `building_id` (UUID, FK -> `buildings.id`), `floor_id` (UUID, FK -> `floors.id`), `classroom_id` (UUID, FK -> `classrooms.id`), `category` (ENUM: `ELECTRICAL`, `PLUMBING`, `FURNITURE`, `AIR_CONDITIONING`, `PROJECTOR_SMART_BOARD`, `INTERNET_NETWORK`, `CLEANING`, `OTHER`), `priority` (ENUM: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), `status` (ENUM: `PENDING`, `IN_PROGRESS`, `ON_HOLD`, `RESOLVED`), `description` (TEXT), `resolution_notes` (TEXT, nullable), `resolved_at` (TIMESTAMP, nullable), `created_at`, `updated_at`.
+   - `id` (UUID, PK), `complaint_id` (VARCHAR, UNIQUE — e.g., `CMP-2026-0042`, generated via a PostgreSQL `SEQUENCE`), `reported_by` (UUID, FK -> `users.id`), `building_id` (UUID, FK -> `buildings.id`), `floor_id` (UUID, FK -> `floors.id`), `classroom_id` (UUID, FK -> `classrooms.id`), `category` (ENUM: `ELECTRICAL`, `PLUMBING`, `FURNITURE`, `AIR_CONDITIONING`, `PROJECTOR_SMART_BOARD`, `INTERNET_NETWORK`, `CLEANING`, `OTHER`), `priority` (ENUM: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), `status` (ENUM: `PENDING`, `ASSIGNED`, `IN_PROGRESS`, `ON_HOLD`, `RESOLVED`), `description` (TEXT), `resolution_notes` (TEXT, nullable), `resolved_at` (TIMESTAMP, nullable), `created_at`, `updated_at`.
    - Indexes: `complaint_id`, `status`, `priority`, `category`, `created_at`.
 
 8. **`issue_images`**
@@ -135,6 +136,7 @@ erDiagram
 10. **`staff_assignments`**
     - `id` (UUID, PK), `issue_id` (UUID, FK -> `maintenance_issues.id` ON DELETE CASCADE), `staff_id` (UUID, FK -> `maintenance_staff.id` ON DELETE CASCADE), `assigned_by` (UUID, FK -> `users.id`), `deadline` (TIMESTAMP), `accepted_at` (TIMESTAMP, nullable), `assignment_status` (ENUM: `ASSIGNED`, `ACCEPTED`, `COMPLETED`, `REASSIGNED`), `created_at`, `updated_at`.
     - Index: `(staff_id, assignment_status)`, `issue_id`.
+    - Note: State transitions are synced with `maintenance_issues.status` inside a transaction (`ASSIGNED` -> issue `ASSIGNED`; `ACCEPTED` -> issue `IN_PROGRESS`; `COMPLETED` -> issue `RESOLVED`). Reassigning marks the previous assignment `REASSIGNED` so only one active assignment exists per issue.
 
 11. **`notifications`**
     - `id` (UUID, PK), `user_id` (UUID, FK -> `users.id` ON DELETE CASCADE), `type` (ENUM: `BOOKING_CONFIRMED`, `BOOKING_CONFLICT`, `BOOKING_CANCELLED`, `BOOKING_APPROVAL`, `ISSUE_ASSIGNED`, `ISSUE_STATUS_UPDATED`, `ISSUE_RESOLVED`), `title` (VARCHAR), `message` (TEXT), `reference_id` (UUID, nullable), `is_read` (BOOLEAN, default `false`), `created_at`.
@@ -142,12 +144,14 @@ erDiagram
 
 ### Concurrency-Safe Booking Conflict Validation
 To prevent double bookings even under simultaneous requests:
-1. Execute booking creation inside a **PostgreSQL transaction** (`prisma.$transaction`).
+1. Execute booking creation (and `PATCH /api/bookings/:id/approve`) inside a **PostgreSQL transaction** (`prisma.$transaction`).
 2. Acquire a row-level lock on the target classroom (`SELECT id FROM classrooms WHERE id = $1 FOR UPDATE`) so concurrent requests for the same room serialize cleanly.
-3. Check for any overlapping active booking (`status IN ('PENDING_APPROVAL', 'CONFIRMED')`) on the same `classroom_id` and `booking_date`:
+3. Check for any overlapping `CONFIRMED` booking on the same `classroom_id` and `booking_date`:
    $$\text{existing.start\_time} < \text{new.end\_time} \quad \text{AND} \quad \text{existing.end\_time} > \text{new.start\_time}$$
-4. Also verify the classroom is not `UNDER_MAINTENANCE`.
+   - **Auto-Confirmation vs. Approval**: Faculty and Admin bookings are `CONFIRMED` immediately when no conflict exists. Student/event requests enter `PENDING_APPROVAL` (non-blocking until approved; `approve` re-runs the `FOR UPDATE` conflict check).
+4. Also verify the classroom's `status` is `ACTIVE` (not `UNDER_MAINTENANCE`).
 5. If an overlap exists, roll back, return `409 Conflict` with the conflicting booking time window, and optionally emit a `BOOKING_CONFLICT` notification.
+6. **Maintenance Toggle Side Effect**: When an Admin sets a classroom to `UNDER_MAINTENANCE`, the system checks for upcoming `CONFIRMED` bookings and either prompts for confirmation or auto-cancels them with `BOOKING_CANCELLED` notifications.
 
 ---
 
@@ -164,7 +168,7 @@ To prevent double bookings even under simultaneous requests:
 | :--- | :---: | :---: | :---: | :---: |
 | Interactive Floor Map & Availability | Full | Full | Full | Full |
 | Search Classrooms | Yes | Yes | Yes | Yes |
-| Book Classrooms / View Own History | Yes | Yes | No | No (View only) |
+| Book Classrooms / View History | Yes (Instant) | Yes (Instant) | No | Request (`PENDING_APPROVAL`) & View Public Schedule |
 | Approve / Reject / Override Bookings | Yes | No | No | No |
 | Manage Classrooms, Buildings, Floors | CRUD | Read | Read | Read |
 | Report Maintenance Issues | Yes | Yes | Yes | Yes |
@@ -181,11 +185,11 @@ To prevent double bookings even under simultaneous requests:
 ### REST API Endpoints
 - **Auth**: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
 - **Users & Staff**: `GET /api/users`, `PATCH /api/users/:id/role`, `GET /api/staff` (with active workload count), `PATCH /api/staff/:id/availability`
-- **Buildings & Floors**: `GET /api/buildings`, `POST /api/buildings`, `GET /api/buildings/:id/floors`, `POST /api/floors`
+- **Buildings & Floors**: `GET /api/buildings`, `POST /api/buildings`, `PUT /api/buildings/:id`, `DELETE /api/buildings/:id`, `GET /api/buildings/:id/floors`, `POST /api/floors`, `PUT /api/floors/:id`, `DELETE /api/floors/:id`
 - **Classrooms**: `GET /api/classrooms` (supports search filters: capacity, building, floor, date, time slot, facilities), `GET /api/classrooms/:id`, `POST /api/classrooms`, `PUT /api/classrooms/:id`, `DELETE /api/classrooms/:id`, `PATCH /api/classrooms/:id/status`
 - **Interactive Floor Map**: `GET /api/floors/:floorId/map?date=YYYY-MM-DD&startTime=HH:mm&endTime=HH:mm` (returns floor dimensions, room coordinates, live/time-slot status, and active booking summary)
 - **Bookings**: `GET /api/bookings` (filtered by user/role/status), `POST /api/bookings/check-availability`, `POST /api/bookings`, `PATCH /api/bookings/:id/approve`, `PATCH /api/bookings/:id/reject`, `PATCH /api/bookings/:id/cancel`
-- **Maintenance Issues**: `GET /api/issues` (filters: status, priority, category, building, search), `POST /api/issues` (multipart image upload + auto-generated `complaint_id`), `GET /api/issues/track/:complaintId`, `PATCH /api/issues/:id/priority`, `PATCH /api/issues/:id/status` (with repair image upload & resolution notes)
+- **Maintenance Issues**: `GET /api/issues` (role-scoped: Admin sees all, Staff see assigned, Faculty/Students see own reported; filters: status, priority, category, building, search), `POST /api/issues` (multipart upload up to 5 images + PostgreSQL sequence `complaint_id`), `GET /api/issues/track/:complaintId`, `PATCH /api/issues/:id/priority`, `PATCH /api/issues/:id/status` (with repair image upload & resolution notes)
 - **Staff Allocation**: `POST /api/issues/:id/assign`, `PATCH /api/assignments/:id/accept`
 - **Analytics (Admin)**: `GET /api/analytics/overview` (KPIs), `GET /api/analytics/utilization`, `GET /api/analytics/maintenance-trends`, `GET /api/analytics/staff-performance`
 - **Notifications**: `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`
@@ -252,7 +256,7 @@ To prevent double bookings even under simultaneous requests:
 
 ### Phase 3: Campus & Classroom Management
 - Build CRUD APIs for Buildings, Floors, Classrooms, Facilities, and image uploads.
-- Build Admin Classroom Management UI (table/card view, add/edit modal with facility toggles and photo uploads, delete confirmation).
+- Build Admin Classroom Management UI (table/card view, add/edit modal with facility toggles, photo uploads, and optional floor-map coordinates/grid placement, plus delete confirmation).
 
 ### Phase 4: Interactive Floor-Wise Availability Map & Real-Time Sync
 - Implement `GET /api/floors/:floorId/map` with dynamic status calculation based on current/selected time window and maintenance state.
@@ -264,7 +268,7 @@ To prevent double bookings even under simultaneous requests:
 - Build Faculty/Admin Booking UI, conflict alert handling, booking history, cancellation, and Admin approval queue.
 
 ### Phase 6: Maintenance Reporting, Staff Allocation & Tracking
-- Implement issue reporting API with multi-image upload and unique `complaint_id` generator (`CMP-YYYY-XXXX`).
+- Implement issue reporting API with multi-image upload (max 5 images, 5 MB each, served via `/uploads`) and PostgreSQL sequence-based `complaint_id` generator (`CMP-YYYY-XXXX`).
 - Build issue reporting form, Complaint ID tracker, Admin staff allocation & workload view, and Maintenance Staff task workbench (accept, status updates, repair photo upload, resolution notes).
 
 ### Phase 7: Admin Analytics Dashboard & In-App Notifications
