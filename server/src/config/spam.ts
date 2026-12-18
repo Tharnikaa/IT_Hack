@@ -40,6 +40,8 @@ export const SPAM = {
   image: {
     windowDays: 7,
     maxHamming: 5,
+    requirePhoto: true,
+    blockHumansAndFaces: true,
   },
   strikes: {
     blockAt: 3,

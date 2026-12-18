@@ -134,6 +134,14 @@ export const api = {
     }),
 
   // Maintenance Issues
+  checkPhoto: (formData: FormData) =>
+    request<{ containsHumanOrFace: boolean; reason?: string; checkedBy: 'gemini' | 'skipped' }>(
+      '/api/issues/check-photo',
+      {
+        method: 'POST',
+        body: formData,
+      }
+    ),
   classifyIssue: (formData: FormData) =>
     request<Record<string, unknown>>('/api/issues/classify', {
       method: 'POST',

@@ -132,6 +132,7 @@ export async function createMaintenanceIssue(params: {
   description: string;
   imageUrls: string[];
   imageBuffers?: Array<{ mimeType: string; buffer: Buffer }>;
+  skipImageModeration?: boolean;
 }) {
   let resolvedBuildingId = params.buildingId;
   let resolvedFloorId = params.floorId ?? null;
@@ -181,6 +182,7 @@ export async function createMaintenanceIssue(params: {
     locationDescription: params.locationDescription,
     isSafetyHazard: Boolean(params.isSafetyHazard),
     imageBuffers: params.imageBuffers,
+    skipImageModeration: params.skipImageModeration,
   });
 
   let finalCategory = params.category;

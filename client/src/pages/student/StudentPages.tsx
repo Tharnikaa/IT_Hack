@@ -12,15 +12,16 @@ import {
   Search,
   Clock,
   CalendarCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
-import { api } from '../../api/client';
+import { api, ApiError } from '../../api/client';
 import { KpiCard } from '../../components/KpiCard';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
 import { IssueCategory, IssueLocationType } from '../../types';
 import { TODAY } from '../../data/mockData';
-import { isMeaninglessText } from '../../utils/spamDetector';
+import { detectFaceInDataUrl, isMeaninglessText } from '../../utils/spamDetector';
 
 export const StudentDashboardPage: React.FC = () => {
   const { user } = useAuth();
@@ -150,8 +151,11 @@ export const ReportIssuePage: React.FC = () => {
   const [createdComplaintId, setCreatedComplaintId] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraFaceWarning, setCameraFaceWarning] = useState<string | null>(null);
+  const [checkingCapture, setCheckingCapture] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const frameCheckInFlightRef = useRef(false);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -159,6 +163,9 @@ export const ReportIssuePage: React.FC = () => {
       streamRef.current = null;
     }
     setCameraOpen(false);
+    setCameraFaceWarning(null);
+    setCheckingCapture(false);
+    frameCheckInFlightRef.current = false;
   };
 
   useEffect(() => {
@@ -199,7 +206,72 @@ export const ReportIssuePage: React.FC = () => {
     }
   };
 
-  const capturePhoto = () => {
+  const checkBlobWithGemini = async (blob: Blob, fallbackDataUrl?: string): Promise<{ detected: boolean; reason?: string }> => {
+    try {
+      const formData = new FormData();
+      formData.append('images', blob, 'frame.jpg');
+      const res = await api.checkPhoto(formData);
+      if (res.containsHumanOrFace) {
+        return { detected: true, reason: res.reason };
+      }
+      if (res.checkedBy === 'gemini') {
+        return { detected: false };
+      }
+    } catch {
+      // Fall back to browser FaceDetector if backend is unreachable
+    }
+    if (fallbackDataUrl && (await detectFaceInDataUrl(fallbackDataUrl))) {
+      return { detected: true };
+    }
+    return { detected: false };
+  };
+
+  useEffect(() => {
+    if (!cameraOpen || cameraError) return;
+
+    const inspectLiveFrame = async () => {
+      const video = videoRef.current;
+      if (!video || !video.videoWidth || !video.videoHeight || frameCheckInFlightRef.current) {
+        return;
+      }
+      frameCheckInFlightRef.current = true;
+      try {
+        const scale = Math.min(1, 480 / video.videoWidth);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, 'image/jpeg', 0.7)
+        );
+        if (!blob) return;
+        const result = await checkBlobWithGemini(blob, canvas.toDataURL('image/jpeg', 0.7));
+        if (result.detected) {
+          setCameraFaceWarning(
+            result.reason
+              ? `Human face detected: ${result.reason} Please point the camera only at the maintenance issue.`
+              : 'Human face detected. Please point the camera only at the maintenance issue.'
+          );
+        } else {
+          setCameraFaceWarning(null);
+        }
+      } finally {
+        frameCheckInFlightRef.current = false;
+      }
+    };
+
+    const initialTimer = window.setTimeout(inspectLiveFrame, 400);
+    const intervalId = window.setInterval(inspectLiveFrame, 1500);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [cameraOpen, cameraError]);
+
+  const capturePhoto = async () => {
+    if (cameraFaceWarning || checkingCapture) return;
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
     const canvas = document.createElement('canvas');
@@ -209,9 +281,29 @@ export const ReportIssuePage: React.FC = () => {
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-    setImages((prev) => [...prev, dataUrl].slice(0, 5));
-    setSubmitError(null);
-    stopCamera();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85)
+    );
+
+    setCheckingCapture(true);
+    try {
+      const result = blob
+        ? await checkBlobWithGemini(blob, dataUrl)
+        : { detected: await detectFaceInDataUrl(dataUrl) };
+      if (result.detected) {
+        setCameraFaceWarning(
+          result.reason
+            ? `Human face detected: ${result.reason} Please point the camera only at the maintenance issue.`
+            : 'Human face detected. Please point the camera only at the maintenance issue.'
+        );
+        return;
+      }
+      setImages((prev) => [...prev, dataUrl].slice(0, 5));
+      setSubmitError(null);
+      stopCamera();
+    } finally {
+      setCheckingCapture(false);
+    }
   };
 
   const classifyLocally = (text: string): IssueCategory => {
@@ -247,9 +339,19 @@ export const ReportIssuePage: React.FC = () => {
     const files = Array.from(e.target.files || []).slice(0, 5 - images.length);
     files.forEach((file) => {
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         if (typeof reader.result === 'string') {
-          setImages((prev) => [...prev, reader.result as string].slice(0, 5));
+          const dataUrl = reader.result;
+          const result = await checkBlobWithGemini(file, dataUrl);
+          if (result.detected) {
+            setSubmitError(
+              result.reason
+                ? `Photos containing humans or faces are not allowed (${result.reason}). Please upload a photo showing only the maintenance issue.`
+                : 'Photos containing humans or faces are not allowed. Please upload a photo showing only the maintenance issue.'
+            );
+            return;
+          }
+          setImages((prev) => [...prev, dataUrl].slice(0, 5));
           setSubmitError(null);
         }
       };
@@ -279,6 +381,31 @@ export const ReportIssuePage: React.FC = () => {
 
     setSubmitting(true);
 
+    for (const img of images) {
+      try {
+        const imgRes = await fetch(img);
+        const imgBlob = await imgRes.blob();
+        const check = await checkBlobWithGemini(imgBlob, img);
+        if (check.detected) {
+          setSubmitting(false);
+          setSubmitError(
+            check.reason
+              ? `Photos containing humans or faces are not allowed (${check.reason}). Please upload a photo showing only the maintenance issue.`
+              : 'Photos containing humans or faces are not allowed. Please upload a photo showing only the maintenance issue.'
+          );
+          return;
+        }
+      } catch {
+        if (await detectFaceInDataUrl(img)) {
+          setSubmitting(false);
+          setSubmitError(
+            'Photos containing humans or faces are not allowed. Please upload a photo showing only the maintenance issue.'
+          );
+          return;
+        }
+      }
+    }
+
     let detectedCategory: IssueCategory = classifyLocally(description);
 
     try {
@@ -298,7 +425,12 @@ export const ReportIssuePage: React.FC = () => {
       ) {
         detectedCategory = aiRes.predictedCategory as IssueCategory;
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 422) {
+        setSubmitting(false);
+        setSubmitError(err.message);
+        return;
+      }
       // Fallback to local classification when backend/AI endpoint is unavailable
     }
 
@@ -592,15 +724,23 @@ export const ReportIssuePage: React.FC = () => {
                 {cameraError}
               </div>
             ) : (
-              <div className="rounded-DEFAULT overflow-hidden bg-black aspect-video">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="w-full h-full object-cover"
-                />
-              </div>
+              <>
+                <div className="rounded-DEFAULT overflow-hidden bg-black aspect-video">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                {cameraFaceWarning && (
+                  <div className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint text-body-sm font-medium flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{cameraFaceWarning}</span>
+                  </div>
+                )}
+              </>
             )}
 
             <div className="flex justify-end gap-2">
@@ -615,10 +755,11 @@ export const ReportIssuePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={capturePhoto}
-                  className="px-4 py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white text-body-sm font-medium inline-flex items-center gap-2"
+                  disabled={Boolean(cameraFaceWarning) || checkingCapture}
+                  className="px-4 py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white text-body-sm font-medium inline-flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Camera className="w-4 h-4" />
-                  Capture Photo
+                  {checkingCapture ? 'Checking...' : 'Capture Photo'}
                 </button>
               )}
             </div>

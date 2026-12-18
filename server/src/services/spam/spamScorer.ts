@@ -2,6 +2,7 @@ import { SpamStatus, UserRole } from '@prisma/client';
 import { SPAM } from '../../config/spam';
 import { extractContentFeatures } from './contentFeatures';
 import { checkImageReuse, checkSelfDuplicate, computeDHash } from './duplicateAndImage';
+import { assertIssueImagesValid, HumanFaceDetector } from './imageModeration';
 import { getNaiveBayesTokens, scoreNaiveBayes } from './naiveBayes';
 import { computeTextHash, normalizeText, tokenizeText } from './textNormalizer';
 import { assertUserCanReport, getUserBehaviorFeatures } from './userBehavior';
@@ -103,10 +104,16 @@ export async function evaluateIssueSpam(params: {
   locationDescription?: string;
   isSafetyHazard: boolean;
   imageBuffers?: Array<{ mimeType: string; buffer: Buffer }>;
+  skipImageModeration?: boolean;
+  imageDetector?: HumanFaceDetector;
 }): Promise<SpamEvaluationResult> {
   const normalizedText = normalizeText(params.description);
   const tokens = tokenizeText(normalizedText);
   const textHash = computeTextHash(params.description);
+
+  if (!params.skipImageModeration) {
+    await assertIssueImagesValid(params.imageBuffers, { detector: params.imageDetector });
+  }
 
   // Stage 1 always runs (unless SPAM.mode === 'OFF')
   let userCtx = { role: 'STUDENT' as UserRole, spamStrikes: 0 };

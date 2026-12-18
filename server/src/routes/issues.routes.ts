@@ -21,6 +21,7 @@ import {
   getSpamStats,
   reviewSpamIssue,
 } from '../services/spam/spamReview.service';
+import { assertIssueImagesValid } from '../services/spam/imageModeration';
 import { AppError } from '../utils/errors';
 import { param } from '../utils/params';
 
@@ -34,6 +35,13 @@ router.post('/issues/classify', uploadImagesMiddleware, async (req, res, next) =
     const description = String(req.body?.description ?? '').trim();
     if (!description) {
       throw new AppError(400, 'Description is required for issue classification.', 'DESCRIPTION_REQUIRED');
+    }
+
+    if (files && files.length > 0) {
+      await assertIssueImagesValid(
+        files.map((f) => ({ mimeType: f.mimetype, buffer: f.buffer })),
+        { requirePhoto: false }
+      );
     }
 
     const result = await classifyMaintenanceIssue({
@@ -227,9 +235,9 @@ router.get('/issues', async (req, res, next) => {
 router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
   try {
     const files = req.files as Express.Multer.File[] | undefined;
-    if (!files || files.length === 0) {
-      throw new AppError(422, 'Please upload at least one photo of the issue.', 'IMAGE_REQUIRED');
-    }
+    await assertIssueImagesValid(
+      files?.map((f) => ({ mimeType: f.mimetype, buffer: f.buffer }))
+    );
     const saved = await validateAndSaveImages(files, 'issues');
 
     const body = req.body as Record<string, string | undefined>;
@@ -257,6 +265,7 @@ router.post('/issues', uploadImagesMiddleware, async (req, res, next) => {
       description: body.description,
       imageUrls: saved.map((s) => s.relativeUrl),
       imageBuffers: saved.map((s) => ({ mimeType: s.mimeType, buffer: s.buffer })),
+      skipImageModeration: true,
     });
 
     res.status(201).json({ issue });

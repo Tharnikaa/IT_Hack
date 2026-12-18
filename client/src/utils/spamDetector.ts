@@ -179,12 +179,38 @@ const ROLE_LIMITS: Record<UserRole, { hour: number; day: number } | null> = {
   HOD: null,
 };
 
+export async function detectFaceInDataUrl(dataUrl: string): Promise<boolean> {
+  const FaceDetectorCtor = (
+    window as unknown as {
+      FaceDetector?: new (opts?: { fastMode?: boolean; maxDetectedFaces?: number }) => {
+        detect: (image: HTMLImageElement) => Promise<unknown[]>;
+      };
+    }
+  ).FaceDetector;
+  if (!FaceDetectorCtor) return false;
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image load failed'));
+      el.src = dataUrl;
+    });
+    const detector = new FaceDetectorCtor({ fastMode: true, maxDetectedFaces: 5 });
+    const faces = await detector.detect(img);
+    return Array.isArray(faces) && faces.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function evaluateClientIssueSpam(params: {
   user: User;
   description: string;
   locationDescription?: string;
   isSafetyHazard: boolean;
   images: string[];
+  imageContainsPerson?: boolean;
   existingIssues: MaintenanceIssue[];
 }): ClientSpamResult {
   const now = Date.now();
@@ -239,6 +265,16 @@ export function evaluateClientIssueSpam(params: {
       spamScore: 0,
       spamStatus: 'CLEAN',
       spamReasons: {},
+    };
+  }
+
+  if (params.imageContainsPerson) {
+    return {
+      blockedError:
+        'Photos containing humans or faces are not allowed. Please upload a photo showing only the maintenance issue.',
+      spamScore: 1,
+      spamStatus: 'CONFIRMED_SPAM',
+      spamReasons: { imageContainsPerson: 1 },
     };
   }
 

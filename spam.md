@@ -36,7 +36,7 @@ flowchart LR
 
 | Stage | Algorithm | Catches |
 | :--- | :--- | :--- |
-| 1. Hard rules | Sliding-window counter (SQL), minimum length, block check, magic-byte file check | Floods, empty reports, blocked users |
+| 1. Hard rules | Sliding-window counter (SQL), minimum length, block check, magic-byte file check, required photo & human/face check | Floods, empty/photo-less reports, human/selfie photos, blocked users |
 | 2. Content features | Dictionary-word ratio, repeated-character regex, keyboard-mash regex, profanity matching (regex alternation / Aho–Corasick), URL/phone/email count, ALL-CAPS ratio | Gibberish, abuse, advertising |
 | 3. Duplicate and image reuse | Normalized-text SHA-256 hash, perceptual image hash (dHash) + Hamming distance | The same user repeating a report or reusing a photo |
 | 4. User behaviour | Laplace-smoothed spam rate, report velocity, strike history | Repeat offenders, throwaway accounts |
@@ -55,7 +55,9 @@ These run before anything else and return a clear error, so a genuine user is ne
 | Blocked account | `users.reporting_blocked_until > now()` | `403 REPORTING_BLOCKED` with the unblock date and a "contact the maintenance office" message |
 | Hourly / daily limit | Sliding-window count (below) | `429 REPORT_RATE_LIMITED` with `Retry-After` |
 | Minimum length | Normalized description ≥ 10 characters and ≥ 2 word tokens | `422 REPORT_TOO_SHORT` |
-| Attachments | Existing plan rules: ≤ 5 files, ≤ 5 MB, magic-byte validated | `422` |
+| Photo required | At least 1 uploaded photo (`files.length ≥ 1`) | `422 IMAGE_REQUIRED` |
+| No humans / faces | Uploaded photos must not depict humans, selfies, or faces (Gemini Vision check + client `FaceDetector` pre-check) | `422 IMAGE_CONTAINS_PERSON` |
+| Attachments | Existing plan rules: 1–5 files, ≤ 5 MB, magic-byte validated | `422` / `400` |
 
 | Role | Per hour | Per day |
 | :--- | :---: | :---: |
@@ -320,7 +322,7 @@ score(tokens: string[]): number {
 
 **Status machine** (`algo.md` §7): add the transition `REJECTED → PENDING` (Admin only) for upheld appeals.
 
-**New endpoints**: `GET /api/admin/spam-queue`, `PATCH /api/issues/:id/spam-review`, `POST /api/issues/:id/appeal`, `PATCH /api/users/:id/reporting-block`, `GET /api/admin/spam/stats`.
+**New endpoints**: `POST /api/issues/check-photo`, `GET /api/admin/spam-queue`, `PATCH /api/issues/:id/spam-review`, `POST /api/issues/:id/appeal`, `PATCH /api/users/:id/reporting-block`, `GET /api/admin/spam/stats`.
 
 **New packages**: `sharp` (image hashing), an English word-list package (e.g., `an-array-of-english-words`), `disposable-email-domains`.
 
@@ -353,7 +355,7 @@ export const SPAM = {
                 profanity: 1.5, links: 1.5, velocity: 1.5, tooShort: 1.0, allCaps: 0.8 },
   },
   duplicate: { windowHours: 24, similarity: 0.8 },
-  image: { windowDays: 7, maxHamming: 5 },
+  image: { windowDays: 7, maxHamming: 5, requirePhoto: true, blockHumansAndFaces: true },
   strikes: { blockAt: 3, blockDays: 7, expireDays: 90 },
   autoRelease: { maxHours: 24, slaFraction: 0.25 },
   naiveBayes: { minSpamDocs: 50, minValidDocs: 200, minPrior: 0.2, maxPrior: 0.5 },
@@ -379,7 +381,7 @@ Track from `GET /api/admin/spam/stats`: share of flagged and quarantined reports
 
 | Area | Must-have tests |
 | :--- | :--- |
-| Hard rules | 6th report in an hour rejected (student); admin exempt; blocked user gets `403`; under-length text gets `422` |
+| Hard rules | 6th report in an hour rejected (student); admin exempt; blocked user gets `403`; under-length text gets `422`; missing photo gets `422 IMAGE_REQUIRED`; photo containing a human or face gets `422 IMAGE_CONTAINS_PERSON` |
 | Content features | `aaaaaa`, `asdfgh`, URL/phone text, ALL CAPS, leet-speak profanity detected; a normal report with "!!!!!" is not penalized as gibberish; a Tamil report is not scored by the English dictionary |
 | Duplicates | Same text (different case/punctuation) matches the hash; 0.8-similar text matches; a different user's similar report does not count |
 | Image reuse | Resized and re-compressed copy matches (Hamming ≤ 5); a different photo does not; photos within one report do not match each other |

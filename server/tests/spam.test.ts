@@ -14,12 +14,21 @@ import {
 } from '../src/services/spam/contentFeatures';
 import { computeDHash, hammingDistance } from '../src/services/spam/duplicateAndImage';
 import {
+  assertIssueImagesValid,
+  detectHumansOrFacesWithGemini,
+} from '../src/services/spam/imageModeration';
+import {
   buildNaiveBayesStateFromDocs,
   getNaiveBayesTokens,
   scoreNaiveBayes,
 } from '../src/services/spam/naiveBayes';
 import { computeAutoReleaseAt } from '../src/services/spam/spamReview.service';
-import { computeSpamScore, decideSpamStatus, SpamFeatures } from '../src/services/spam/spamScorer';
+import {
+  computeSpamScore,
+  decideSpamStatus,
+  evaluateIssueSpam,
+  SpamFeatures,
+} from '../src/services/spam/spamScorer';
 import {
   computeTextHash,
   normalizeText,
@@ -325,6 +334,71 @@ describe('Spam Detection Pipeline (spam.md)', () => {
       });
       expect(dispRes.status).toBe(400);
       expect(dispRes.body.code).toBe('DISPOSABLE_EMAIL_NOT_ALLOWED');
+    });
+  });
+
+  describe('Stage 1 – Photo Required & Human/Face Moderation', () => {
+    const sampleImage = {
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    };
+
+    it('rejects issue evaluation when no photo is uploaded (422 IMAGE_REQUIRED)', async () => {
+      await expect(
+        evaluateIssueSpam({
+          userId: '00000000-0000-0000-0000-000000000001',
+          description: 'Projector is not working in room CSB-101',
+          isSafetyHazard: false,
+          imageBuffers: [],
+        })
+      ).rejects.toMatchObject({
+        statusCode: 422,
+        code: 'IMAGE_REQUIRED',
+      });
+    });
+
+    it('rejects photos containing humans or faces (422 IMAGE_CONTAINS_PERSON)', async () => {
+      await expect(
+        assertIssueImagesValid([sampleImage], {
+          detector: async () => ({
+            containsHumanOrFace: true,
+            reason: 'A person face is visible in the frame.',
+            checkedBy: 'gemini',
+          }),
+        })
+      ).rejects.toMatchObject({
+        statusCode: 422,
+        code: 'IMAGE_CONTAINS_PERSON',
+      });
+    });
+
+    it('accepts photos with no humans or faces and fails open when vision is unconfigured', async () => {
+      await expect(
+        assertIssueImagesValid([sampleImage], {
+          detector: async () => ({
+            containsHumanOrFace: false,
+            checkedBy: 'gemini',
+          }),
+        })
+      ).resolves.toBeUndefined();
+
+      if (!process.env.GEMINI_API_KEY) {
+        const res = await detectHumansOrFacesWithGemini([sampleImage]);
+        expect(res).toEqual({ containsHumanOrFace: false, checkedBy: 'skipped' });
+      }
+    });
+
+    it('POST /api/issues/check-photo returns 400 when no image is provided and 200 with an image', async () => {
+      const app = createApp();
+      const emptyRes = await request(app).post('/api/issues/check-photo');
+      expect(emptyRes.status).toBe(400);
+      expect(emptyRes.body.code).toBe('IMAGE_REQUIRED');
+
+      const okRes = await request(app)
+        .post('/api/issues/check-photo')
+        .attach('images', sampleImage.buffer, { filename: 'test.jpg', contentType: 'image/jpeg' });
+      expect(okRes.status).toBe(200);
+      expect(typeof okRes.body.containsHumanOrFace).toBe('boolean');
     });
   });
 });
