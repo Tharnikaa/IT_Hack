@@ -222,15 +222,12 @@ async function main() {
 
   const staff1 = await prisma.maintenanceStaff.upsert({
     where: { userId: staffUser1.id },
-    update: {},
+    update: {
+      specializations: [IssueCategory.ELECTRICAL],
+    },
     create: {
       userId: staffUser1.id,
-      specializations: [
-        IssueCategory.ELECTRICAL,
-        IssueCategory.AIR_CONDITIONING,
-        IssueCategory.PLUMBING,
-        IssueCategory.FURNITURE_DEFECT,
-      ],
+      specializations: [IssueCategory.ELECTRICAL],
       isAvailable: true,
       maxActiveTasks: 5,
     },
@@ -238,14 +235,17 @@ async function main() {
 
   await prisma.maintenanceStaff.upsert({
     where: { userId: staffUser2.id },
-    update: {},
+    update: {
+      specializations: [
+        IssueCategory.PROJECTOR_SMART_BOARD,
+        IssueCategory.INTERNET_NETWORK,
+      ],
+    },
     create: {
       userId: staffUser2.id,
       specializations: [
         IssueCategory.PROJECTOR_SMART_BOARD,
         IssueCategory.INTERNET_NETWORK,
-        IssueCategory.FURNITURE_SHORTAGE,
-        IssueCategory.CLEANING,
       ],
       isAvailable: true,
       maxActiveTasks: 5,

@@ -99,7 +99,7 @@ export async function classifyMaintenanceIssue(params: {
     const prompt = [
       'You are a campus maintenance triage classifier.',
       'Analyze the report context and any attached images, and respond ONLY with valid JSON:',
-      '{"category": "<ONE_OF: PROJECTOR_SMART_BOARD | ELECTRICAL | FURNITURE_SHORTAGE | FURNITURE_DEFECT | CLEANING | OTHER>", "confidence": <0.0-1.0>, "summary": "<concise 1-sentence problem summary>"}',
+      '{"category": "<ONE_OF: PROJECTOR_SMART_BOARD | ELECTRICAL | AIR_CONDITIONING | PLUMBING | INTERNET_NETWORK | FURNITURE_SHORTAGE | FURNITURE_DEFECT | CLEANING | OTHER>", "confidence": <0.0-1.0>, "summary": "<concise 1-sentence problem summary>"}',
       `Location type: ${params.locationType ?? 'UNKNOWN'}`,
       params.facilityName ? `Affected facility: ${params.facilityName}` : '',
       `Description: ${params.description}`,

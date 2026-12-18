@@ -333,6 +333,9 @@ export const ReportIssuePage: React.FC = () => {
     if (/\b(ac|cooling|air\s*condition|hvac|thermostat|vent)\b/.test(lower)) {
       return 'AIR_CONDITIONING';
     }
+    if (/\b(wifi|wi-fi|network|internet|lan|router|ethernet|connectivity)\b/.test(lower)) {
+      return 'INTERNET_NETWORK';
+    }
     if (/\b(shortage|missing|not enough|need more|extra chair|extra desk)\b/.test(lower)) {
       return 'FURNITURE_SHORTAGE';
     }

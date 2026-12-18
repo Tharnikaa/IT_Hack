@@ -294,7 +294,17 @@ export async function createMaintenanceIssue(params: {
             (aiPredictedCategory !== null && s.specializations.includes(aiPredictedCategory))
           );
         })
-        .sort((a, b) => a.assignments.length - b.assignments.length);
+        .sort((a, b) => {
+          const aExact = a.specializations.includes(finalCategory!) ? 0 : 1;
+          const bExact = b.specializations.includes(finalCategory!) ? 0 : 1;
+          if (aExact !== bExact) return aExact - bExact;
+          if (a.assignments.length !== b.assignments.length) {
+            return a.assignments.length - b.assignments.length;
+          }
+          const aSpecCount = a.specializations.length || 99;
+          const bSpecCount = b.specializations.length || 99;
+          return aSpecCount - bSpecCount;
+        });
 
       const bestStaff = matching[0];
       if (bestStaff) {
@@ -341,6 +351,18 @@ export async function createMaintenanceIssue(params: {
         finalStatus = 'ASSIGNED';
       }
 
+      const reporter = await tx.user.findUnique({
+        where: { id: params.reportedBy },
+        select: { departmentCode: true },
+      });
+      const deptCode = issue.classroom?.departmentCode ?? reporter?.departmentCode ?? null;
+      const routedHod = deptCode
+        ? await tx.user.findFirst({
+            where: { role: 'HOD', departmentCode: deptCode, isActive: true },
+            select: { id: true, fullName: true },
+          })
+        : null;
+
       await notifyAdmins(
         {
           type: 'ISSUE_CREATED',
@@ -348,9 +370,20 @@ export async function createMaintenanceIssue(params: {
           message: `${finalCategory.replace(/_/g, ' ')} reported in ${issue.classroom?.roomCode ?? issue.building.name}.`,
           referenceType: 'ISSUE',
           referenceId: issue.id,
+          departmentCode: deptCode,
         },
         tx
       );
+
+      return {
+        ...issue,
+        status: finalStatus,
+        assignedStaffId,
+        assignedStaffName,
+        reporterDepartmentCode: deptCode,
+        routedToHodId: routedHod?.id ?? null,
+        routedToHodName: routedHod?.fullName ?? null,
+      };
     }
 
     return {
@@ -358,6 +391,9 @@ export async function createMaintenanceIssue(params: {
       status: finalStatus,
       assignedStaffId,
       assignedStaffName,
+      reporterDepartmentCode: null,
+      routedToHodId: null,
+      routedToHodName: null,
     };
   });
 
@@ -451,6 +487,8 @@ export async function listIssuesEDF(params: {
       reporter_department_code: string | null;
       assigned_staff_id: string | null;
       assigned_staff_name: string | null;
+      routed_to_hod_id: string | null;
+      routed_to_hod_name: string | null;
       assignment_id: string | null;
       assignment_status: AssignmentStatus | null;
       spam_status: SpamStatus;
@@ -488,6 +526,8 @@ export async function listIssuesEDF(params: {
            u.department_code AS reporter_department_code,
            a.staff_id AS assigned_staff_id,
            su.full_name AS assigned_staff_name,
+           hod.id AS routed_to_hod_id,
+           hod.full_name AS routed_to_hod_name,
            a.id AS assignment_id,
            a.assignment_status
     FROM maintenance_issues i
@@ -495,7 +535,7 @@ export async function listIssuesEDF(params: {
     LEFT JOIN classrooms c ON c.id = i.classroom_id
     JOIN users u ON u.id = i.reported_by
     LEFT JOIN LATERAL (
-      SELECT sa.id, sa.staff_id, sa.assignment_status
+      SELECT sa.id, sa.staff_id, sa.assignment_status, sa.deadline
       FROM staff_assignments sa
       WHERE sa.issue_id = i.id
         AND sa.assignment_status IN ('ASSIGNED', 'ACCEPTED', 'ON_HOLD', 'COMPLETED')
@@ -504,6 +544,14 @@ export async function listIssuesEDF(params: {
     ) a ON true
     LEFT JOIN maintenance_staff ms ON ms.id = a.staff_id
     LEFT JOIN users su ON su.id = ms.user_id
+    LEFT JOIN LATERAL (
+      SELECT hu.id, hu.full_name
+      FROM users hu
+      WHERE hu.role = 'HOD'
+        AND hu.is_active = true
+        AND hu.department_code = COALESCE(c.department_code, u.department_code)
+      LIMIT 1
+    ) hod ON true
     ${whereClause}
     ORDER BY
       CASE WHEN i.status IN ('PENDING', 'ASSIGNED', 'IN_PROGRESS', 'ON_HOLD') THEN 0 ELSE 1 END ASC,
@@ -538,6 +586,8 @@ export async function listIssuesEDF(params: {
     reporterDepartmentCode: r.reporter_department_code,
     assignedStaffId: r.assigned_staff_id,
     assignedStaffName: r.assigned_staff_name,
+    routedToHodId: r.routed_to_hod_id,
+    routedToHodName: r.routed_to_hod_name,
     assignmentId: r.assignment_id,
     assignmentStatus: r.assignment_status,
     ...(params.role === 'ADMIN'
