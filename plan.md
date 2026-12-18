@@ -38,7 +38,7 @@ Sections 3-6 describe the **full target design**. For the hackathon, build the M
 | Auth & roles | JWT login, 4 seeded roles, role guards, ownership checks, public registration creates Students, per-request `is_active` check | `token_version` invalidation, forced Socket.IO disconnect, tuned rate limits |
 | Floor visualization | Per-floor card grid with 4 statuses, legend, date/time slot preview, room detail drawer, 30 s polling | SVG plan with coordinates, zoom/pan, drag-and-drop layout editor, Socket.IO live updates |
 | Search & booking | Capacity/facility/date/time search, `check-availability`, transactional booking + exclusion constraint, Faculty/Admin instant booking, own cancellation, conflict banner | Student request/approval queue, Admin override, maintenance-toggle confirm-and-cancel flow, pending-request expiry |
-| Maintenance | Report (classroom or general area) with up to 5 images, auto priority, complaint ID tracker with history timeline, assign staff (workload check), staff status updates, repair photo, Admin close | Decline/reassign/hold/reopen/reject flows, ranked staff suggestions, facility and room auto-state, overdue and critical-unassigned alerts |
+| Maintenance | Report (classroom or general area) with up to 5 images, AI problem detection & classification (context + photo), auto priority, complaint ID tracker with history timeline, assign staff (workload check), staff status updates, repair photo, Admin close | Decline/reassign/hold/reopen/reject flows, ranked staff suggestions, facility and room auto-state, overdue and critical-unassigned alerts |
 | Admin dashboard | KPI cards + 3 charts (utilization, issues by category, status/priority) | Monthly trends and staff-performance charts |
 | Notifications | Rows created for assignment and status changes, shown in a bell (polled every 30 s) | Socket.IO push, Admin fan-out for every event type |
 | Testing | Exclusion-constraint test, 10-way concurrent booking test, availability unit tests, core RBAC tests | Full table-driven RBAC suite, Playwright E2E, accessibility audit |
@@ -73,6 +73,7 @@ flowchart LR
 | **Scheduling** | `node-cron` | Booking completion, pending-request expiry, overdue-task alerts, time-based map updates |
 | **Date/Time** | `date-fns` + `date-fns-tz` | Campus-timezone-safe date handling |
 | **File Uploads** | `multer` + `file-type` (magic-byte validation) + local `/uploads` on a persistent volume (or a private bucket with signed URLs) | Classroom photos & issue/repair images (max 5 MB each, JPEG/PNG/WebP). Issue images are never placed on public URLs (see §4) |
+| **AI Classification** | Multimodal Vision LLM API (e.g., Gemini Vision) via `aiClassifier.service` | Analyzes issue context + uploaded image(s) to detect the problem and classify into 6 categories (with manual fallback) |
 | **Testing** | Jest + Supertest (server), Vitest + React Testing Library (client), Playwright (optional E2E) | Unit, API, concurrency and UI tests |
 
 ### Repository Structure
@@ -95,12 +96,12 @@ campus360/
 │   │   ├── migrations/         # SQL migrations (incl. custom SQL: exclusion constraint, CHECKs)
 │   │   └── seed.ts             # Realistic sample campus dataset
 │   ├── src/
-│   │   ├── config/             # Env, DB, storage, Socket.IO, business rules (hours, SLAs)
+│   │   ├── config/             # Env, DB, storage, Socket.IO, business rules (hours, SLAs, algorithms.ts weights)
 │   │   ├── controllers/        # Route handlers
 │   │   ├── jobs/               # node-cron schedulers
 │   │   ├── middleware/         # Auth, RBAC, error handler, upload, validation
 │   │   ├── routes/             # Express route definitions
-│   │   ├── services/           # Business logic (availability, booking, issues, analytics, notifications)
+│   │   ├── services/           # Business logic (availability, booking, issues, aiClassifier, analytics, notifications)
 │   │   └── utils/              # Complaint ID generator, JWT helpers, timezone helpers
 │   ├── tests/                  # Jest + Supertest suites
 │   └── package.json
@@ -175,8 +176,8 @@ erDiagram
    - Removal rule: a row referenced by any issue is never deleted (`ON DELETE RESTRICT` from `maintenance_issues`); it can only be set `is_operational = false`.
 
 7. **`bookings`**
-   - `id` (UUID, PK), `classroom_id` (UUID, FK -> `classrooms.id` ON DELETE RESTRICT), `user_id` (UUID, FK -> `users.id` ON DELETE RESTRICT), `title` (VARCHAR — e.g., `CS301 Lecture`), `purpose` (TEXT), `expected_attendees` (INT, nullable; must be ≤ room capacity), `booking_date` (DATE), `start_time` (TIME), `end_time` (TIME), `status` (ENUM: `PENDING_APPROVAL`, `CONFIRMED`, `REJECTED`, `CANCELLED`, `COMPLETED`), `approved_by` (UUID, FK -> `users.id`, nullable), `rejection_reason` (TEXT, nullable), `cancelled_by` (UUID, FK -> `users.id`, nullable), `cancellation_reason` (TEXT, nullable), `created_at`, `updated_at`.
-   - Constraint: `CHECK (end_time > start_time)`.
+   - `id` (UUID, PK), `classroom_id` (UUID, FK -> `classrooms.id` ON DELETE RESTRICT), `user_id` (UUID, FK -> `users.id` ON DELETE RESTRICT), `title` (VARCHAR — e.g., `CS301 Lecture`), `purpose` (TEXT), `expected_attendees` (INT, nullable; must be ≤ room capacity), `booking_date` (DATE), `start_time` (TIME), `end_time` (TIME), `status` (ENUM: `PENDING_APPROVAL`, `CONFIRMED`, `REJECTED`, `CANCELLED`, `COMPLETED`), `idempotency_key` (VARCHAR, nullable — prevents duplicate submits on double-click/retry), `approved_by` (UUID, FK -> `users.id`, nullable), `rejection_reason` (TEXT, nullable), `cancelled_by` (UUID, FK -> `users.id`, nullable), `cancellation_reason` (TEXT, nullable), `created_at`, `updated_at`.
+   - Constraint: `CHECK (end_time > start_time)` and `UNIQUE (user_id, idempotency_key)`.
    - **Database-level overlap guard** (custom SQL migration, not expressible in Prisma):
      ```sql
      CREATE EXTENSION IF NOT EXISTS btree_gist;
@@ -190,10 +191,10 @@ erDiagram
    - Indexes: `(classroom_id, booking_date, status)`, `(user_id, booking_date)`.
 
 8. **`maintenance_issues`**
-   - `id` (UUID, PK), `complaint_id` (VARCHAR, UNIQUE — e.g., `CMP-2026-0042`, see *Complaint ID Generation*), `reported_by` (UUID, FK -> `users.id` ON DELETE RESTRICT), `building_id` (UUID, FK -> `buildings.id`), `floor_id` (UUID, FK -> `floors.id`, nullable), `classroom_id` (UUID, FK -> `classrooms.id`, **nullable**), `location_type` (ENUM: `CLASSROOM`, `CORRIDOR`, `WASHROOM`, `STAIRS_LIFT`, `OUTDOOR`, `OTHER`), `location_description` (VARCHAR, nullable — e.g., "Near Gate 2 water cooler"), `classroom_facility_id` (UUID, FK -> `classroom_facilities.id` ON DELETE RESTRICT, nullable — the equipment affected, e.g., the projector; named this way because it does **not** reference `facilities.id`), `category` (ENUM: `ELECTRICAL`, `PLUMBING`, `FURNITURE`, `AIR_CONDITIONING`, `PROJECTOR_SMART_BOARD`, `INTERNET_NETWORK`, `CLEANING`, `OTHER`), `priority` (ENUM: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), `is_safety_hazard` (BOOLEAN, default `false`), `makes_room_unusable` (BOOLEAN, default `false`), `room_blocked` (BOOLEAN, default `false` — true while this issue is the reason the room is Under Maintenance), `unassigned_alert_at` (TIMESTAMPTZ, nullable — set when the critical-unassigned alert fires; reset when the issue re-enters `PENDING`), `status` (ENUM: `PENDING`, `ASSIGNED`, `IN_PROGRESS`, `ON_HOLD`, `RESOLVED`, `CLOSED`, `REJECTED`), `description` (TEXT), `resolution_notes` (TEXT, nullable), `resolved_at` (TIMESTAMPTZ, nullable), `closed_at` (TIMESTAMPTZ, nullable), `created_at`, `updated_at`.
+   - `id` (UUID, PK), `complaint_id` (VARCHAR, UNIQUE — e.g., `CMP-2026-0042`, see *Complaint ID Generation*), `reported_by` (UUID, FK -> `users.id` ON DELETE RESTRICT), `building_id` (UUID, FK -> `buildings.id`), `floor_id` (UUID, FK -> `floors.id`, nullable), `classroom_id` (UUID, FK -> `classrooms.id`, **nullable**), `location_type` (ENUM: `CLASSROOM`, `CORRIDOR`, `WASHROOM`, `STAIRS_LIFT`, `OUTDOOR`, `OTHER`), `location_description` (VARCHAR, nullable — e.g., "Near Gate 2 water cooler"), `classroom_facility_id` (UUID, FK -> `classroom_facilities.id` ON DELETE RESTRICT, nullable — the equipment affected, e.g., the projector; named this way because it does **not** reference `facilities.id`), `duplicate_of` (UUID, FK -> `maintenance_issues.id`, nullable — links a duplicate report to an existing open complaint), `category` (ENUM: `PROJECTOR_SMART_BOARD`, `ELECTRICAL`, `FURNITURE_SHORTAGE`, `FURNITURE_DEFECT`, `CLEANING`, `OTHER`, plus optional manual-only `PLUMBING`, `AIR_CONDITIONING`, `INTERNET_NETWORK`), `ai_predicted_category` (ENUM, nullable — raw AI classification before any user/Admin override), `ai_confidence` (FLOAT, nullable — `0.0`–`1.0`), `ai_summary` (TEXT, nullable — brief AI-detected problem summary), `priority` (ENUM: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), `is_safety_hazard` (BOOLEAN, default `false`), `makes_room_unusable` (BOOLEAN, default `false`), `room_blocked` (BOOLEAN, default `false` — true while this issue is the reason the room is Under Maintenance), `unassigned_alert_at` (TIMESTAMPTZ, nullable — set when the critical-unassigned alert fires; reset when the issue re-enters `PENDING`), `status` (ENUM: `PENDING`, `ASSIGNED`, `IN_PROGRESS`, `ON_HOLD`, `RESOLVED`, `CLOSED`, `REJECTED`), `description` (TEXT), `resolution_notes` (TEXT, nullable), `resolved_at` (TIMESTAMPTZ, nullable), `closed_at` (TIMESTAMPTZ, nullable), `created_at`, `updated_at`.
    - Constraints: `CHECK ((location_type = 'CLASSROOM') = (classroom_id IS NOT NULL))`, `CHECK (classroom_id IS NOT NULL OR location_description IS NOT NULL)` and `CHECK (classroom_facility_id IS NULL OR classroom_id IS NOT NULL)`.
    - Location integrity: when `classroom_id` is supplied, the server **derives** `floor_id` and `building_id` from the classroom (client-supplied values are ignored), so they can never disagree. For non-classroom locations the reporter selects Building (required) and Floor (optional).
-   - Indexes: `complaint_id`, `status`, `priority`, `category`, `created_at`, `classroom_id`.
+   - Indexes: `complaint_id`, `status`, `priority`, `category`, `created_at`, `classroom_id`, `(classroom_id, category, created_at)` (for duplicate pre-filtering with `pg_trgm`).
 
 9. **`issue_images`**
    - `id` (UUID, PK), `issue_id` (UUID, FK -> `maintenance_issues.id` ON DELETE CASCADE), `image_url` (VARCHAR), `image_type` (ENUM: `REPORTED`, `REPAIR_COMPLETED`), `uploaded_by` (UUID, FK -> `users.id`), `created_at`.
@@ -240,27 +241,37 @@ Availability is computed by an `availability.service` using the campus-timezone 
 ### Concurrency-Safe Booking Conflict Validation
 To prevent double bookings even under simultaneous requests:
 1. **Validate input first**: start is not in the past (campus time), within operating hours (`BOOKING_OPEN_TIME`–`BOOKING_CLOSE_TIME`, default 07:00–21:00), duration between 30 minutes and `MAX_BOOKING_HOURS` (default 4, Admin exempt), on a 15-minute grid, within `MAX_ADVANCE_DAYS` (default 90), and `expected_attendees` ≤ classroom capacity.
-2. Execute booking creation (and `PATCH /api/bookings/:id/approve`) inside a **PostgreSQL transaction** (`prisma.$transaction`).
+2. Execute booking creation (and `PATCH /api/bookings/:id/approve`) inside a **PostgreSQL transaction** (`prisma.$transaction`, `READ COMMITTED` isolation with bounded retry once on `40001`/`40P01`/`P2034`). Honor `Idempotency-Key` so repeated submits return the original booking.
 3. Acquire a row-level lock on the target classroom (`SELECT id FROM classrooms WHERE id = $1 FOR UPDATE`) so concurrent requests for the same room serialize cleanly.
 4. Verify the classroom is not soft-deleted and its `status` is `ACTIVE` (not `UNDER_MAINTENANCE`).
 5. Check for any overlapping `CONFIRMED` booking on the same `classroom_id` and `booking_date`:
    $$\text{existing.start\_time} < \text{new.end\_time} \quad \text{AND} \quad \text{existing.end\_time} > \text{new.start\_time}$$
    Back-to-back bookings (one ends exactly when the next starts) are **allowed**.
 6. **Auto-Confirmation vs. Approval**: Faculty and Admin bookings are `CONFIRMED` immediately when no conflict exists. **Student requests** enter `PENDING_APPROVAL` (non-blocking until approved). `approve` re-runs steps 1–5; if the slot was taken meanwhile it returns `409` and the requester receives `BOOKING_CONFLICT`. After an approval, the Admin queue flags other pending requests that now overlap so they can be rejected with a reason.
-7. If an overlap exists, roll back and return `409 Conflict` with the conflicting booking's time window. The database exclusion constraint is the final safety net; its violation is also mapped to `409`.
+7. If an overlap exists, roll back and return `409 Conflict` with the conflicting booking's time window **plus `alternatives: { sameRoom, otherRooms }`** (nearest free slots on the 15-minute grid in the same room + best-fit available rooms for the same slot). The database exclusion constraint is the final safety net; its violation is also mapped to `409`.
 8. **Admin Override**: an Admin may pass `overrideConflicts: true` with a mandatory `reason`. Inside the same transaction the conflicting `CONFIRMED` booking(s) are set to `CANCELLED` (with `cancelled_by` and reason) and the displaced users get `BOOKING_CANCELLED` notifications; then the new booking is confirmed.
 9. **Cancellation**: a requester may cancel their own booking until its start time; Admin may cancel any booking at any time with a reason.
 10. **Maintenance Toggle Side Effect** (single, defined behavior): `PATCH /api/classrooms/:id/status` to `UNDER_MAINTENANCE` first returns `409 REQUIRES_CONFIRMATION` listing affected upcoming `CONFIRMED` bookings (all future ones, or only those up to `maintenance_until` if provided). The Admin resubmits with `confirmCancelBookings: true`; the bookings are then `CANCELLED` with reason "Room under maintenance" and `BOOKING_CANCELLED` notifications are sent. If no bookings are affected, the change applies directly. The second call re-computes the affected set inside a transaction holding the classroom row lock, so a booking created between the two calls is not missed. A manual toggle sets `maintenance_source = MANUAL`. *(Stretch: in the MVP the toggle simply returns `409` with the affected bookings and the Admin cancels them first.)*
 
 ### Maintenance Issue Rules
 
-**Priority & SLA (configurable in `config/`):** the reporter selects a *category* and optionally ticks *Safety hazard* / *Room unusable*; they do **not** choose the priority. The system assigns a default; Admin can override it.
+**AI Problem Detection & Classification:**
+- Given the reporter's text context (description, location type, optional facility) and uploaded image(s), `aiClassifier.service` calls a multimodal vision model to detect the underlying problem and classify it into one of six standardized categories:
+  1. **Smart Board / Projector** (`PROJECTOR_SMART_BOARD`)
+  2. **Electrical** (`ELECTRICAL`)
+  3. **Furniture Shortage** (`FURNITURE_SHORTAGE` — e.g., missing desks/chairs for room capacity)
+  4. **Furniture Defect** (`FURNITURE_DEFECT` — e.g., broken chair, damaged desk/podium)
+  5. **Cleaning** (`CLEANING`)
+  6. **Miscellaneous (Other)** (`OTHER`)
+- **Workflow & Fallback:** The UI calls `POST /api/issues/classify` as soon as the user provides context/photos to pre-fill `category` (showing confidence and a short AI problem summary), or `POST /api/issues` runs it automatically if `category` is omitted. Reporters can override the suggested category before submitting, and Admins can re-categorize if needed. If the AI provider times out or fails, the form degrades gracefully to manual category selection (never blocking issue submission).
+
+**Priority & SLA (configurable in `config/`):** the category (AI-detected or manually selected) plus optional *Safety hazard* / *Room unusable* flags determine the default priority; reporters do **not** choose the priority directly. Admin can override it.
 
 | Category | Default priority | Notes |
 | :--- | :--- | :--- |
-| Electrical, Plumbing | `HIGH` | |
-| Air Conditioning, Projector/Smart Board, Internet/Network, Other | `MEDIUM` | |
-| Furniture, Cleaning | `LOW` | |
+| Electrical (`ELECTRICAL`), Plumbing | `HIGH` | |
+| Smart Board / Projector (`PROJECTOR_SMART_BOARD`), Air Conditioning, Internet/Network, Miscellaneous (`OTHER`) | `MEDIUM` | |
+| Furniture Shortage (`FURNITURE_SHORTAGE`), Furniture Defect (`FURNITURE_DEFECT`), Cleaning (`CLEANING`) | `LOW` | |
 | Any category with *Safety hazard* ticked | `CRITICAL` | Overrides the default |
 
 | Priority | Default resolution deadline (from assignment) |
@@ -273,6 +284,10 @@ To prevent double bookings even under simultaneous requests:
 The Admin can edit the deadline in the assign modal.
 
 **SLA clock rules:** the deadline clock starts at assignment, so `CRITICAL` issues that nobody has assigned are covered by a separate *critical-unassigned alert* (see Background Scheduler). `ON_HOLD` pauses overdue alerts (the Admin can extend the deadline when a hold is approved).
+
+**Issue Queue Ordering (Earliest-Deadline-First) & Duplicate Detection:**
+- **EDF queue:** Open issues are ordered by `due_at ASC` (using assignment `deadline` or `created_at + SLA`), then `is_safety_hazard DESC, created_at ASC`. This gives natural priority ordering plus anti-starvation (an aging `LOW` issue eventually surfaces before a brand-new `CRITICAL` one).
+- **Duplicate report detection (warn, never block):** Before submitting, `GET /api/issues/duplicates` pre-filters open issues in the same classroom (or building + location type) and category within the last 48 hours and checks `pg_trgm` text similarity (threshold `~0.35`) or matching `classroom_facility_id`. If matches exist, the reporter is warned and may link via `duplicate_of` instead of creating a duplicate.
 
 **Issue lifecycle and allowed transitions:**
 
@@ -338,7 +353,7 @@ The row lock serializes concurrent reports, and a rolled-back transaction leaves
 - **Authorization Middleware**: `authenticateJWT` + `authorizeRoles(...allowedRoles)` on every protected endpoint, plus **ownership checks** (e.g., staff only on tasks assigned to them, users only on their own bookings/issues).
 
 ### Security & Operational Requirements
-- `helmet`, CORS allow-list, and `express-rate-limit` (strict on `/api/auth/*`).
+- `helmet`, CORS allow-list, and `express-rate-limit` (on `/api/auth/*`: failed-login limiter keyed by `IP + email` with `skipSuccessfulRequests: true`, plus a broader IP-only limiter to blunt email rotation).
 - All inputs validated with `zod`; Prisma parameterized queries (and parameters for any raw SQL).
 - **Uploads:** validate real file type by magic bytes (`file-type`), enforce MIME allow-list (JPEG/PNG/WebP), 5 MB per file, max 5 files per request, rename files to random UUIDs, and send `X-Content-Type-Options: nosniff`. Classroom photos are served statically from `/uploads/classrooms`; **issue images are served via an authenticated route** that checks the requester may view that issue. Consequently issue images must never live on a public CDN/bucket URL (a public Cloudinary or S3 URL would bypass the check): keep them on local disk or in a private bucket with short-lived signed URLs. On hosts with ephemeral disks (e.g., Render/Heroku free tiers) mount a persistent volume or use private object storage, otherwise uploads vanish on redeploy.
 - **Socket.IO** *(Stretch)*: the JWT is verified in the connection handshake (same `is_active` and `token_version` checks); unauthenticated sockets are rejected. A handshake check alone is not enough: whenever a user's `token_version` changes (role change, deactivation, password change), the server also calls `io.in('user:<id>').disconnectSockets(true)` so a demoted Admin stops receiving `role:ADMIN` events immediately.
@@ -374,15 +389,17 @@ Role tags in brackets show who may call each endpoint; ownership rules from §4 
 
 ### REST API Endpoints
 - **Auth**: `POST /api/auth/register` [public], `POST /api/auth/login` [public], `POST /api/auth/logout` [any], `GET /api/auth/me` [any], `PATCH /api/auth/password` [any]
-- **Users & Staff**: `GET /api/users` [Admin], `POST /api/users` [Admin — create Faculty/Staff/Admin; creating Staff also creates the `maintenance_staff` row with its specializations], `GET /api/users/:id` [Admin], `PATCH /api/users/:id` [Admin — profile, activate/deactivate; deactivation rejected with `422` while a staff user has active assignments], `PATCH /api/users/:id/role` [Admin — rejected with `422` while a staff user has active assignments; changing to Staff creates the profile row], `GET /api/staff` [Admin — with active workload count], `GET /api/staff/suggestions?issueId=` [Admin — ranked by specialization match and lowest workload], `PATCH /api/staff/:id/availability` [Admin, or Staff for self]
+- **Users & Staff**: `GET /api/users` [Admin], `POST /api/users` [Admin — create Faculty/Staff/Admin; creating Staff also creates the `maintenance_staff` row with its specializations], `GET /api/users/:id` [Admin], `PATCH /api/users/:id` [Admin — profile, activate/deactivate; deactivation rejected with `422` while a staff user has active assignments], `PATCH /api/users/:id/role` [Admin — rejected with `422` while a staff user has active assignments; changing to Staff creates the profile row], `GET /api/staff` [Admin — with active workload count], `GET /api/staff/suggestions?issueId=` [Admin — hard-filters `is_available = true` and `activeTasks < max_active_tasks` (at-limit shown flagged for Admin override), then ranks by `0.6 * specializationMatch + 0.4 * (1 - activeTasks / maxActiveTasks)` with ties broken by fewer active tasks then least recently assigned], `PATCH /api/staff/:id/availability` [Admin, or Staff for self]
 - **Buildings & Floors**: `GET /api/buildings`, `POST /api/buildings` [Admin], `PUT /api/buildings/:id` [Admin], `DELETE /api/buildings/:id` [Admin — soft delete; rejected if active dependents], `GET /api/buildings/:id/floors`, `GET /api/floors/:id`, `POST /api/floors` [Admin], `PUT /api/floors/:id` [Admin — incl. `layout_json`], `DELETE /api/floors/:id` [Admin — soft delete]
 - **Facilities**: `GET /api/facilities`, `POST /api/facilities` [Admin], `PUT /api/facilities/:id` [Admin], `DELETE /api/facilities/:id` [Admin — only if unused], `PUT /api/classrooms/:id/facilities` [Admin — sets a room's facility set by diff/upsert on `(classroom_id, facility_id)`; rows referenced by issues are never deleted, only set non-operational], `PATCH /api/classrooms/:id/facilities/:facilityId` [Admin — toggle `is_operational`]
-- **Classrooms**: `GET /api/classrooms` (search filters: `minCapacity`, `buildingId`, `floorId`, `roomType`, `date`, `startTime`, `endTime`, `facilities[]`, `availableOnly`), `GET /api/classrooms/:id`, `GET /api/classrooms/:id/schedule?date=YYYY-MM-DD` (that day's bookings for the Room Detail Drawer timeline), `POST /api/classrooms` [Admin], `PUT /api/classrooms/:id` [Admin], `DELETE /api/classrooms/:id` [Admin — soft delete], `PATCH /api/classrooms/:id/status` [Admin — confirmation flow, see §3], `POST /api/classrooms/:id/photos` [Admin — multipart], `DELETE /api/classrooms/:id/photos` [Admin — body: photo URL]
+- **Classrooms**: `GET /api/classrooms` (SQL hard filters: `minCapacity`, `buildingId`, `floorId`, `roomType`, `date`, `startTime`, `endTime`, `facilities[]`, `availableOnly`; ranked by weighted best-fit score: `capacityFit`, optional facilities, and building/floor proximity), `GET /api/classrooms/:id`, `GET /api/classrooms/:id/schedule?date=YYYY-MM-DD` (that day's bookings for the Room Detail Drawer timeline), `POST /api/classrooms` [Admin], `PUT /api/classrooms/:id` [Admin], `DELETE /api/classrooms/:id` [Admin — soft delete], `PATCH /api/classrooms/:id/status` [Admin — confirmation flow, see §3], `POST /api/classrooms/:id/photos` [Admin — multipart], `DELETE /api/classrooms/:id/photos` [Admin — body: photo URL]
 - **Interactive Floor Map**: `GET /api/floors/:floorId/map?date=YYYY-MM-DD&startTime=HH:mm&endTime=HH:mm` (returns floor dimensions, `layout_json`, room coordinates, computed status per the availability rules, next booking and active booking summary)
-- **Bookings**: `GET /api/bookings` (filtered by user/role/status/date), `GET /api/bookings/:id`, `POST /api/bookings/check-availability`, `POST /api/bookings` [Admin, Faculty, Student(request)], `PATCH /api/bookings/:id/approve` [Admin], `PATCH /api/bookings/:id/reject` [Admin — reason required], `PATCH /api/bookings/:id/cancel` [owner or Admin — reason required for Admin]
+- **Bookings**: `GET /api/bookings` (filtered by user/role/status/date), `GET /api/bookings/:id`, `POST /api/bookings/check-availability`, `POST /api/bookings` [Admin, Faculty, Student(request) — honors `Idempotency-Key`; `409` includes `alternatives: { sameRoom, otherRooms }`], `PATCH /api/bookings/:id/approve` [Admin], `PATCH /api/bookings/:id/reject` [Admin — reason required], `PATCH /api/bookings/:id/cancel` [owner or Admin — reason required for Admin]
 - **Maintenance Issues**:
-  - `GET /api/issues` (role-scoped: Admin sees all, Staff see assigned, Faculty/Students see own reported; filters: status, priority, category, building, search)
-  - `POST /api/issues` (multipart, up to 5 images; generates `complaint_id`; assigns default priority; writes first history row)
+  - `POST /api/issues/classify` [any authenticated user — multipart: text context + up to 5 images; returns `{ predictedCategory, confidence, aiSummary, suggestedPriority }` across the 6 AI categories]
+  - `GET /api/issues/duplicates` [any authenticated user — pre-submit check for similar open issues in the last 48h]
+  - `GET /api/issues` (role-scoped: Admin sees all, Staff see assigned, Faculty/Students see own reported; EDF `due_at` ordering + cursor pagination; filters: status, priority, category, building, search)
+  - `POST /api/issues` (multipart, up to 5 images; runs AI classification if `category` is omitted; generates `complaint_id`; assigns default priority; writes first history row)
   - `GET /api/issues/track/:complaintId` (limited view for non-owners)
   - `GET /api/issues/:id` (full detail incl. images, assignment and `issue_status_history`)
   - `PATCH /api/issues/:id/priority` [Admin]
@@ -392,7 +409,7 @@ Role tags in brackets show who may call each endpoint; ownership rules from §4 
 - **Analytics (Admin)**: `GET /api/analytics/overview` (KPIs), `GET /api/analytics/utilization`, `GET /api/analytics/maintenance-trends`, `GET /api/analytics/staff-performance`
   - *Utilization* = (`CONFIRMED` + `COMPLETED`) booked hours ÷ available operating hours per room, aggregated by day/week/building. Both statuses must be counted because the scheduler flips finished bookings to `COMPLETED`; cancelled, rejected and displaced bookings are excluded.
   - *Staff performance* = assigned vs. resolved counts, average resolution time, and on-time (before deadline) rate.
-- **Notifications**: `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`
+- **Notifications**: `GET /api/notifications` (cursor pagination on `(created_at, id)`), `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`
 
 ### Socket.IO Real-Time Channels *(Stretch — the MVP polls: floor map every 30 s, lists on focus)*
 - The JWT is verified in the handshake. On connection a user joins `user:<userId>` and `role:<role>`; the client joins/leaves `floor:<floorId>` via `floor:join` / `floor:leave` while viewing a map.
@@ -426,13 +443,13 @@ Role tags in brackets show who may call each endpoint; ownership rules from §4 
    - **Stretch:** interactive SVG floor plan rendering corridors, stairs/elevators (from `layout_json`) and clickable classroom blocks positioned via `(map_x, map_y, map_width, map_height)`; zoom/pan supported.
    - Hover tooltips showing room code, capacity, current status and next booking; clicking opens a **Room Detail Drawer** with classroom photos, facility badges (non-operational ones flagged), the day's booking timeline (`/classrooms/:id/schedule`), and quick actions: **"Book Room"** (Faculty/Admin), **"Request Room"** (Student), and **"Report Issue"** (all users).
    - MVP: polls the floor map every 30 s. Stretch: subscribes to `floor:<id>` socket updates and falls back to a 60-second poll if the socket disconnects.
-   - **Stretch layout editor:** Admin drags classroom blocks on a snap-to-grid canvas; the editor writes `map_x/map_y/map_width/map_height` (no hand-typed coordinates).
+   - **Stretch layout editor:** Admin drags classroom blocks on a snap-to-grid canvas; the editor writes `map_x/map_y/map_width/map_height` (no hand-typed coordinates) and validates AABB bounds and non-overlap against other rooms and `layout_json` features on save.
 2. **Classroom Search & Booking Engine**
-   - Multi-criteria filter panel (seating capacity slider/input, building, floor, room type, date, start/end time, multi-select facility chips).
-   - Instant availability check before submission, clear conflict alert banner showing the conflicting window, booking confirmation modal, cancellation flow, and Admin approval queue (with conflict flags and an Override modal that requires a reason).
+   - Multi-criteria filter panel (seating capacity slider/input, building, floor, room type, date, start/end time, multi-select facility chips) with weighted best-fit ranking.
+   - Instant availability check before submission, clear conflict alert banner showing the conflicting window **and one-click alternative slots/rooms**, booking confirmation modal, cancellation flow, and Admin approval queue (with conflict flags and an Override modal that requires a reason).
    - Students see the same flow labeled "Request", with a status badge (`Pending approval` / `Confirmed` / `Rejected` + reason).
 3. **Maintenance Reporting & Complaint Tracker**
-   - Guided complaint form: location type selector (Classroom with cascading Building -> Floor -> Classroom dropdowns, **or** other campus area with Building/Floor + free-text location), affected facility (when a classroom is chosen), category selector, *Safety hazard* and *Room unusable* checkboxes, drag-and-drop multi-image uploader (max 5), and an instant **Complaint ID** receipt modal. Priority is shown as the system-assigned default (read-only for non-Admins).
+   - Guided complaint form: location type selector (Classroom with cascading Building -> Floor -> Classroom dropdowns, **or** other campus area with Building/Floor + free-text location), affected facility (when a classroom is chosen), description/context input, drag-and-drop multi-image uploader (max 5), **AI Auto-Detection** that analyzes the context + photo(s) to classify the issue into **Smart Board / Projector**, **Electrical**, **Furniture Shortage**, **Furniture Defect**, **Cleaning**, or **Miscellaneous (Other)** (showing a confidence badge + detected summary with manual override allowed), a **non-blocking duplicate warning banner** (allowing the user to link to an existing open complaint), *Safety hazard* and *Room unusable* checkboxes, and an instant **Complaint ID** receipt modal. Priority is shown as the system-assigned default (read-only for non-Admins).
    - Dedicated "Track Complaint" search bar/page showing a timeline built from `issue_status_history` (`Reported` -> `Assigned` -> `In Progress` -> `Resolved` -> `Closed`), an **On Hold** banner with reason when applicable, and before/after photos (shown only to the reporter, Admins and the assigned staff member).
 4. **Maintenance Staff Workbench & Admin Allocation**
    - Admin view: Issue queue with filters, staff workload bars (active tasks vs. `max_active_tasks`), assign-staff modal (ranked suggestions, deadline picker pre-filled from SLA, priority override, "Mark room under maintenance" checkbox), reject/close/reopen actions, and overdue highlighting.
@@ -471,12 +488,12 @@ Role tags in brackets show who may call each endpoint; ownership rules from §4 
 - **Done when:** unit tests cover all four statuses, Reserved lookahead, slot preview never returning Occupied, back-to-back bookings and midnight/timezone boundaries.
 
 ### M4: Concurrency-Safe Booking Engine (~15%)
-- Transactional booking service (validation rules, `FOR UPDATE` lock, overlap check, `23P01` -> `409` mapping), `check-availability`, own cancellation, Admin cancellation with reason, maintenance toggle that returns `409` with affected bookings, `COMPLETED` cron job.
+- Transactional booking service (validation rules, `FOR UPDATE` lock, bounded retry, overlap check, `23P01` -> `409` mapping, `Idempotency-Key`, free-slot sweep & `409` conflict alternatives), `check-availability`, own cancellation, Admin cancellation with reason, maintenance toggle that returns `409` with affected bookings, `COMPLETED` cron job.
 - UI: Faculty/Admin booking flow, conflict alert banner showing the conflicting window, booking history.
 - **Done when:** a concurrency test fires at least 10 parallel overlapping requests and exactly one succeeds.
 
 ### M5: Maintenance Reporting, Allocation & Tracking (~25%)
-- Issue API with multi-image upload (max 5 images, 5 MB each, magic-byte validated), authenticated image route, atomic `complaint_counters` ID generator, default priority rules, `issue_status_history`.
+- Issue API with multi-image upload (max 5 images, 5 MB each, magic-byte validated), authenticated image route, AI problem detection & 6-category classification (`POST /api/issues/classify` + `aiClassifier.service` with manual fallback), duplicate report check (`pg_trgm` + `duplicate_of`), EDF issue queue ordering, atomic `complaint_counters` ID generator, default priority rules, `issue_status_history`.
 - Core flow: `PENDING` -> `ASSIGNED` -> `IN_PROGRESS` -> `RESOLVED` -> `CLOSED`, with assignment workload/availability enforcement and staff status updates with repair photos and resolution notes.
 - Basic in-app notifications (rows + polled bell) for assignment and status changes.
 - UI: report form (classroom or general area), complaint ID tracker, Admin queue and assign modal, staff task workbench.
@@ -506,19 +523,20 @@ Role tags in brackets show who may call each endpoint; ownership rules from §4 
 ## 8. Verification & Testing Plan
 
 - **Booking & Concurrency**
-  - Simultaneous overlapping requests for the same room → exactly one `201 Created`, the rest `409 Conflict`.
+  - Simultaneous overlapping requests for the same room → exactly one `201 Created`, the rest `409 Conflict` (and each `409` includes `alternatives: { sameRoom, otherRooms }`).
   - A direct SQL insert of an overlapping `CONFIRMED` booking is rejected by the exclusion constraint.
-  - Back-to-back bookings succeed; past dates, out-of-hours, over-long and over-capacity bookings are rejected.
+  - Back-to-back bookings succeed; past dates, out-of-hours, over-long and over-capacity bookings are rejected; repeated submits with the same `Idempotency-Key` return the original booking.
+  - Free-slot finder clips gaps to operating hours, snaps to the 15-minute grid, and drops gaps under 30 minutes.
   - Admin override cancels the displaced booking and notifies its owner; maintenance toggle returns the affected-bookings preview before cancelling.
   - Student request → `PENDING_APPROVAL` → approve (success) and approve-after-slot-taken (`409` + `BOOKING_CONFLICT`).
 - **Availability & Scheduler**: live mode returns Occupied/Reserved/Available/Under Maintenance, with Reserved only inside the `RESERVED_LOOKAHEAD_MINUTES` window; slot-preview mode never returns Occupied; bookings flip to `COMPLETED`; *(Stretch)* map updates are emitted when a booking enters the lookahead window, starts and ends; campus-timezone boundaries.
-- **Maintenance Workflow**: every allowed transition succeeds and every disallowed one is rejected (e.g., staff cannot set `PENDING`); assignment ↔ issue status sync; workload limit enforced; only one active assignment per issue; complaint IDs unique under parallel creation and reset on a new year; facility/room state restored when the last blocking issue is resolved; non-classroom issues can be reported.
+- **Maintenance Workflow**: every allowed transition succeeds and every disallowed one is rejected (e.g., staff cannot set `PENDING`); assignment ↔ issue status sync; workload limit enforced; only one active assignment per issue; EDF queue orders by `due_at` (an aging `LOW` issue overtakes a new `CRITICAL` one); duplicate detection flags similar open issues or matching `classroom_facility_id` within 48h without blocking; complaint IDs unique under parallel creation and reset on a new year; facility/room state restored when the last blocking issue is resolved; non-classroom issues can be reported; AI classification maps context + image(s) into one of the 6 target categories (`PROJECTOR_SMART_BOARD`, `ELECTRICAL`, `FURNITURE_SHORTAGE`, `FURNITURE_DEFECT`, `CLEANING`, `OTHER`) and falls back cleanly to manual selection on timeout/error.
 - **Data Integrity**: an archived `room_code`/building code can be reused (partial unique indexes); issue CHECK constraints reject a `CLASSROOM` issue without a room and a facility without a room; replacing a room's facility set does not null or delete facility links referenced by issues; a staff user with active assignments cannot be deactivated or role-changed; utilization counts `CONFIRMED` + `COMPLETED` bookings.
 - **Maintenance Edge Cases** *(Stretch)*: overdue job ignores completed/declined/reassigned/on-hold assignments and fires once; a `CRITICAL` issue left `PENDING` triggers exactly one unassigned alert; reassign from `IN_PROGRESS`/`ON_HOLD` returns the issue to `PENDING`; a room with `maintenance_source = MANUAL` is never auto-restored; a room blocked by two issues returns to `ACTIVE` only after both are resolved; a facility with two open issues stays non-operational until both are resolved; reopen re-applies the facility state.
 - **RBAC Security Checks** (table-driven from the §4 matrix): Students can create only `PENDING_APPROVAL` booking requests and cannot access Admin analytics or approve anything; Faculty cannot approve bookings; Maintenance Staff can only update tasks assigned to them; non-owners get only the limited complaint tracking view; the role field in public registration is ignored.
-- **Auth & Sockets**: expired/deactivated/role-changed tokens are rejected on REST; *(Stretch)* the same on the Socket.IO handshake, **and already-connected sockets of a demoted/deactivated user are force-disconnected**; a password change returns a fresh working token; auth endpoints are rate-limited.
+- **Auth & Sockets**: expired/deactivated/role-changed tokens are rejected on REST; *(Stretch)* the same on the Socket.IO handshake, **and already-connected sockets of a demoted/deactivated user are force-disconnected**; a password change returns a fresh working token; auth endpoints block the 11th failed login per `IP + email` window while ignoring successful logins.
 - **Uploads**: fake extensions, files over 5 MB, and more than 5 files are rejected; issue images are not reachable without authorization; the limited complaint-tracking view returns no image URLs.
-- **UI/UX & Responsiveness**: Light/Dark mode contrast, interactive floor map clicks/filters across desktop/tablet/mobile viewports, status legibility without color, and loading/empty/error states on every view.
+- **UI/UX & Responsiveness**: Light/Dark mode contrast, interactive floor map clicks/filters across desktop/tablet/mobile viewports, status legibility without color, loading/empty/error states on every view, and *(Stretch)* AABB layout validation rejecting overlapping or out-of-bounds rooms while allowing touching edges.
 
 ---
 
@@ -558,3 +576,7 @@ Role tags in brackets show who may call each endpoint; ownership rules from §4 
 16. Floor map uses a card grid in the MVP; coordinates and a drag-and-drop layout editor moved to Stretch.
 
 **Extra consistency fixes found while editing:** RBAC matrix no longer lets Admin "accept/decline" tasks (the API never allowed it; Admin can update status on behalf of staff); `approve` now re-runs validation step 1 too; the maintenance-toggle confirm step recomputes affected bookings under the room lock.
+
+**v3.1 additions (AI issue classification & `algo.md` sync):**
+17. Added AI problem detection & 6-category classification (`PROJECTOR_SMART_BOARD`, `ELECTRICAL`, `FURNITURE_SHORTAGE`, `FURNITURE_DEFECT`, `CLEANING`, `OTHER`) via `POST /api/issues/classify` and `aiClassifier.service` with manual fallback.
+18. Integrated `algo.md` features: booking `Idempotency-Key`, bounded retry + `READ COMMITTED` note, `409` conflict alternatives (`sameRoom` / `otherRooms`), weighted best-fit room & staff ranking, EDF issue queue ordering, `pg_trgm` duplicate report detection (`duplicate_of`), dual auth rate limiting, cursor pagination, `config/algorithms.ts`, and Stretch AABB map validation.
