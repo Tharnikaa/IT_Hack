@@ -4,14 +4,30 @@ Campus360 is a role-based platform for managing classroom availability, conflict
 
 ---
 
-## 1. Environment Setup (Supabase + API Keys)
+## 1. Local Database & Environment Setup
 
-1. Open [`.env`](.env) in the project root (created from [`.env.example`](.env.example)).
-2. In your **Supabase Dashboard -> Connect / Database Settings**, copy:
-   - **`DATABASE_URL`**: Transaction/Session pooler URI (`...pooler.supabase.com:6543/postgres?pgbouncer=true`)
-   - **`DIRECT_URL`**: Direct connection URI (`...pooler.supabase.com:5432/postgres`)
-3. Set **`JWT_SECRET`** to a strong random string (at least 32 characters).
+### Option A: Local PostgreSQL via Docker (Recommended)
+
+1. Start PostgreSQL locally from the project root:
+   ```bash
+   docker compose up -d
+   ```
+2. Copy [`.env.example`](.env.example) to `server/.env` (the default `DATABASE_URL` and `DIRECT_URL` already point to `localhost:5432/campus360`):
+   ```bash
+   # Windows PowerShell
+   Copy-Item .env.example server/.env
+   # macOS / Linux
+   cp .env.example server/.env
+   ```
+3. Set **`JWT_SECRET`** in `server/.env` to a strong random string (at least 32 characters).
 4. *(Optional)* Set **`GEMINI_API_KEY`** for multimodal AI issue classification. If omitted, the backend automatically uses the built-in keyword/manual fallback.
+
+### Option B: Cloud PostgreSQL (Supabase IPv4 Pooler)
+
+1. In your **Supabase Dashboard -> Connect**, copy the IPv4-compatible pooler URIs (`aws-0-<region>.pooler.supabase.com`):
+   - **`DATABASE_URL`**: Transaction pooler URI (`...:6543/postgres?pgbouncer=true`)
+   - **`DIRECT_URL`**: Session pooler URI (`...:5432/postgres`)
+2. Put those into `server/.env` instead of the `localhost:5432` URLs.
 
 ---
 
