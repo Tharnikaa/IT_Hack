@@ -132,6 +132,7 @@ export const ExploreClassroomsPage: React.FC = () => {
 
   const filtered = useMemo(() => {
     return classrooms.filter((c) => {
+      if (!isRoomAllowedForUser(c)) return false;
       if (c.seatingCapacity < minCapacity) return false;
       if (selectedFac.length > 0) {
         const hasAll = selectedFac.every((fid) =>
@@ -141,7 +142,7 @@ export const ExploreClassroomsPage: React.FC = () => {
       }
       return true;
     });
-  }, [classrooms, minCapacity, selectedFac]);
+  }, [classrooms, minCapacity, selectedFac, user?.role, user?.departmentCode]);
 
   return (
     <div className="space-y-6">

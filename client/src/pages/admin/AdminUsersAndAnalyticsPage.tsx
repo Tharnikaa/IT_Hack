@@ -17,15 +17,92 @@ import {
   Line,
 } from 'recharts';
 import { useData } from '../../context/DataContext';
+import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
 
 export const AdminStaffPage: React.FC = () => {
-  const { staff } = useData();
+  const { user } = useAuth();
+  const { staff, users, bookings } = useData();
+
+  const isHod = user?.role === 'HOD';
+  const deptStaff = isHod && user?.departmentCode
+    ? users.filter(
+        (u) =>
+          u.departmentCode === user.departmentCode &&
+          (u.role === 'FACULTY' || u.role === 'HOD')
+      )
+    : [];
 
   return (
     <div className="space-y-6">
+      {isHod && (
+        <div className="space-y-4">
+          <div>
+            <h1 className="text-headline-lg font-semibold">
+              {user?.department || user?.departmentCode} — Department Staff
+            </h1>
+            <p className="text-body-sm text-secondary-text mt-0.5">
+              All faculty and academic staff members in the {user?.departmentCode} department.
+            </p>
+          </div>
+
+          {deptStaff.length === 0 ? (
+            <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-6 text-body-sm text-secondary-text">
+              No department staff records found for {user?.departmentCode}.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {deptStaff.map((member) => {
+                const memberBookings = bookings.filter(
+                  (b) => b.userId === member.id && b.status === 'CONFIRMED'
+                ).length;
+                return (
+                  <div
+                    key={member.id}
+                    className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-primary-navy text-white dark:bg-accent-teal dark:text-on-accent-teal flex items-center justify-center text-label-sm font-semibold shrink-0">
+                          {member.avatarInitials}
+                        </div>
+                        <div>
+                          <h3 className="text-title-md font-semibold">{member.fullName}</h3>
+                          <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-light-teal text-on-light-teal">
+                            {member.role} • {member.departmentCode}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                          member.isActive
+                            ? 'bg-available-tint text-on-available-tint'
+                            : 'bg-occupied-tint text-on-occupied-tint'
+                        }`}
+                      >
+                        {member.isActive ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
+
+                    <div className="pt-2 border-t border-light-outline dark:border-dark-outline text-[12px] text-secondary-text space-y-1">
+                      <div>{member.email}</div>
+                      {member.phone && <div>{member.phone}</div>}
+                      <div className="text-light-on-surface dark:text-dark-on-surface font-medium pt-1">
+                        Confirmed Bookings: {memberBookings}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <div>
-        <h1 className="text-headline-lg font-semibold">Maintenance Staff &amp; Workload</h1>
+        <h2 className={isHod ? 'text-headline-md font-semibold' : 'text-headline-lg font-semibold'}>
+          Maintenance Staff &amp; Workload
+        </h2>
         <p className="text-body-sm text-secondary-text mt-0.5">
           Monitor technician capacity, specialties, and monthly resolution metrics.
         </p>

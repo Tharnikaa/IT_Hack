@@ -13,7 +13,15 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 
 export const NotificationsPage: React.FC = () => {
+  const { user } = useAuth();
   const { notifications, markNotificationRead, markAllNotificationsRead } = useData();
+
+  const visibleNotifications =
+    user?.role === 'DEAN' || !user?.departmentCode
+      ? notifications
+      : notifications.filter(
+          (n) => !n.departmentCode || n.departmentCode === user.departmentCode
+        );
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -35,7 +43,12 @@ export const NotificationsPage: React.FC = () => {
       </div>
 
       <div className="space-y-2.5">
-        {notifications.map((n) => (
+        {visibleNotifications.length === 0 ? (
+          <div className="p-6 rounded-lg border border-light-outline dark:border-dark-outline bg-light-surface dark:bg-dark-surface text-body-sm text-secondary-text">
+            No notifications for {user?.departmentCode || 'your account'}.
+          </div>
+        ) : (
+          visibleNotifications.map((n) => (
           <div
             key={n.id}
             onClick={() => markNotificationRead(n.id)}
@@ -57,7 +70,8 @@ export const NotificationsPage: React.FC = () => {
             </div>
             {!n.isRead && <span className="w-2 h-2 rounded-full bg-accent-teal mt-2 shrink-0" />}
           </div>
-        ))}
+        ))
+        )}
       </div>
     </div>
   );

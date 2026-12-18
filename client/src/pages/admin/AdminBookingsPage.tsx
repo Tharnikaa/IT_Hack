@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import { Check, X, Ban, Calendar } from 'lucide-react';
 import { useData } from '../../context/DataContext';
+import { useAuth } from '../../context/AuthContext';
 import { BookingStatus } from '../../types';
 import { BookingStatusBadge } from '../../components/StatusBadge';
 
 export const AdminBookingsPage: React.FC = () => {
+  const { user } = useAuth();
   const { bookings, classrooms, updateBookingStatus } = useData();
   const [statusFilter, setStatusFilter] = useState<BookingStatus | 'ALL'>('ALL');
+  const isHod = user?.role === 'HOD';
 
   const filtered = bookings.filter(
     (b) => statusFilter === 'ALL' || b.status === statusFilter
@@ -18,7 +21,9 @@ export const AdminBookingsPage: React.FC = () => {
         <div>
           <h1 className="text-headline-lg font-semibold">All Classroom Bookings</h1>
           <p className="text-body-sm text-secondary-text mt-0.5">
-            Review reservation requests, approve pending bookings, and resolve schedule overrides.
+            {isHod
+              ? 'Review reservation requests, approve pending bookings, and resolve schedule overrides.'
+              : 'Campus-wide classroom reservation overview. Pending requests are routed to HODs for approval.'}
           </p>
         </div>
         <select
@@ -79,24 +84,27 @@ export const AdminBookingsPage: React.FC = () => {
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="inline-flex items-center gap-1.5">
-                      {b.status === 'PENDING_APPROVAL' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => updateBookingStatus(b.id, 'CONFIRMED')}
-                            className="px-2.5 py-1 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
-                          >
-                            <Check className="w-3.5 h-3.5" /> Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateBookingStatus(b.id, 'REJECTED', 'Rejected by Admin')}
-                            className="px-2.5 py-1 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
-                          >
-                            <X className="w-3.5 h-3.5" /> Reject
-                          </button>
-                        </>
-                      )}
+                      {b.status === 'PENDING_APPROVAL' &&
+                        (isHod ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => updateBookingStatus(b.id, 'CONFIRMED')}
+                              className="px-2.5 py-1 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5" /> Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateBookingStatus(b.id, 'REJECTED', 'Rejected by HOD')}
+                              className="px-2.5 py-1 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
+                            >
+                              <X className="w-3.5 h-3.5" /> Reject
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[12px] text-secondary-text">Awaiting HOD Approval</span>
+                        ))}
                       {b.status === 'CONFIRMED' && (
                         <button
                           type="button"

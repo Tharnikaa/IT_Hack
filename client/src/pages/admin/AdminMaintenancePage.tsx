@@ -141,12 +141,6 @@ export const AdminMaintenancePage: React.FC = () => {
                   <div className="font-medium">{iss.locationDescription}</div>
                   <div className="flex items-center gap-1.5 text-[12px] text-secondary-text mt-0.5">
                     <span>{iss.category.replace(/_/g, ' ')}</span>
-                    {iss.aiConfidence && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-light-teal text-on-light-teal text-[10px] font-medium">
-                        <Sparkles className="w-2.5 h-2.5" />
-                        AI {Math.round(iss.aiConfidence * 100)}%
-                      </span>
-                    )}
                   </div>
                 </td>
                 <td className="py-3 px-4">
@@ -209,7 +203,7 @@ export const AdminMaintenancePage: React.FC = () => {
                 <div className="flex items-start gap-2 p-3 rounded-DEFAULT bg-light-teal/40 dark:bg-accent-teal/10 border border-accent-teal/30 text-[12px]">
                   <Sparkles className="w-4 h-4 text-accent-teal shrink-0 mt-0.5" />
                   <div>
-                    <strong>AI Classification ({Math.round((activeIssue.aiConfidence || 0.9) * 100)}%):</strong>{' '}
+                    <strong>AI Classification:</strong>{' '}
                     {activeIssue.aiSummary}
                   </div>
                 </div>

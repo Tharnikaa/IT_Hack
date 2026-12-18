@@ -19,8 +19,40 @@ import {
 import { FloorPlan } from '../../components/alhc/FloorPlan';
 import { ClassroomDetailsPanel } from '../../components/alhc/ClassroomDetailsPanel';
 import { STATUS_STYLE } from '../../components/alhc/ClassroomBlock';
+import { DeptFloorPlan } from '../../components/dept/DeptFloorPlan';
+import { DeptClassroomDetailsPanel } from '../../components/dept/DeptClassroomDetailsPanel';
+import { useAuth } from '../../context/AuthContext';
+import { useData } from '../../context/DataContext';
+import { MIT_DEPARTMENTS, TODAY } from '../../data/mockData';
+import { Classroom, DepartmentCode, LiveRoomStatus } from '../../types';
+
+const toAlhcStatus = (s: LiveRoomStatus): ALHCStatus => {
+  switch (s) {
+    case 'OCCUPIED':
+      return 'occupied';
+    case 'RESERVED':
+      return 'reserved';
+    case 'UNDER_MAINTENANCE':
+      return 'maintenance';
+    default:
+      return 'available';
+  }
+};
 
 export const FloorMapPage: React.FC = () => {
+  const { user } = useAuth();
+  const { classrooms, bookings, getLiveRoomStatus } = useData();
+
+  const canViewDeptLayout =
+    user?.role === 'DEAN' || user?.role === 'HOD' || user?.role === 'FACULTY';
+  const isDean = user?.role === 'DEAN';
+
+  const [layoutMode, setLayoutMode] = useState<'ALHC' | 'DEPT'>('ALHC');
+  const [deanSelectedDept, setDeanSelectedDept] = useState<DepartmentCode>(
+    MIT_DEPARTMENTS[0].code
+  );
+  const [selectedDeptClassroom, setSelectedDeptClassroom] = useState<Classroom | null>(null);
+
   const [selectedFloor, setSelectedFloor] = useState<ALHCFloorNumber>(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ALHCStatus | 'ALL'>('ALL');
@@ -29,13 +61,52 @@ export const FloorMapPage: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedClassroom, setSelectedClassroom] = useState<ALHCClassroom | null>(null);
 
+  const effectiveLayout = canViewDeptLayout ? layoutMode : 'ALHC';
+  const activeDeptCode: DepartmentCode = isDean
+    ? deanSelectedDept
+    : user?.departmentCode || 'IT';
+  const activeDeptMeta = MIT_DEPARTMENTS.find((d) => d.code === activeDeptCode);
+
+  const deptClassrooms = useMemo(
+    () =>
+      classrooms.filter(
+        (c) => c.buildingId === 'b-depts' && c.departmentCode === activeDeptCode
+      ),
+    [classrooms, activeDeptCode]
+  );
+
+  const getDeptStatus = (c: Classroom): ALHCStatus =>
+    toAlhcStatus(getLiveRoomStatus(c, TODAY));
+
+  const getActiveBooking = (c: Classroom) => {
+    if (c.status === 'UNDER_MAINTENANCE') return undefined;
+    return bookings.find(
+      (b) =>
+        b.classroomId === c.id &&
+        b.bookingDate === TODAY &&
+        b.status === 'CONFIRMED' &&
+        b.startTime < '11:30' &&
+        b.endTime > '10:30'
+    );
+  };
+
   const floorClassrooms = useMemo(
     () => ALHC_CLASSROOMS.filter((c) => c.floor === selectedFloor),
     [selectedFloor]
   );
 
-  // Dynamically derived floor statistics from the 7 classrooms on the selected floor
+  // Dynamically derived floor statistics from the active layout's classrooms
   const floorStats = useMemo(() => {
+    if (effectiveLayout === 'DEPT') {
+      const statuses = deptClassrooms.map((c) => toAlhcStatus(getLiveRoomStatus(c, TODAY)));
+      return {
+        total: deptClassrooms.length,
+        available: statuses.filter((s) => s === 'available').length,
+        occupied: statuses.filter((s) => s === 'occupied').length,
+        reserved: statuses.filter((s) => s === 'reserved').length,
+        maintenance: statuses.filter((s) => s === 'maintenance').length,
+      };
+    }
     return {
       total: floorClassrooms.length,
       available: floorClassrooms.filter((c) => c.status === 'available').length,
@@ -43,28 +114,61 @@ export const FloorMapPage: React.FC = () => {
       reserved: floorClassrooms.filter((c) => c.status === 'reserved').length,
       maintenance: floorClassrooms.filter((c) => c.status === 'maintenance').length,
     };
-  }, [floorClassrooms]);
+  }, [effectiveLayout, deptClassrooms, floorClassrooms, getLiveRoomStatus]);
 
-  // Matching classrooms on current floor for filtering
+  // Matching classrooms on current view for filtering
   const matchingIds = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const ids = new Set<string>();
+    const effectiveStatus = onlyAvailable ? 'available' : statusFilter;
+
+    if (effectiveLayout === 'DEPT') {
+      deptClassrooms.forEach((c) => {
+        const st = toAlhcStatus(getLiveRoomStatus(c, TODAY));
+        const matchSearch =
+          !q ||
+          c.roomCode.toLowerCase().includes(q) ||
+          c.name.toLowerCase().includes(q);
+        const matchStatus = effectiveStatus === 'ALL' || st === effectiveStatus;
+        if (matchSearch && matchStatus) {
+          ids.add(c.id);
+        }
+      });
+      return ids;
+    }
+
     floorClassrooms.forEach((c) => {
       const matchSearch = !q || c.roomNumber.toLowerCase().includes(q);
-      const effectiveStatus = onlyAvailable ? 'available' : statusFilter;
       const matchStatus = effectiveStatus === 'ALL' || c.status === effectiveStatus;
       if (matchSearch && matchStatus) {
         ids.add(c.id);
       }
     });
     return ids;
-  }, [floorClassrooms, searchQuery, statusFilter, onlyAvailable]);
+  }, [
+    effectiveLayout,
+    deptClassrooms,
+    floorClassrooms,
+    searchQuery,
+    statusFilter,
+    onlyAvailable,
+    getLiveRoomStatus,
+  ]);
 
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
     const trimmed = val.trim().toLowerCase();
     if (!trimmed) return;
-    // Search across all 28 classrooms; if exact/unique match, jump to floor & open details
+    if (effectiveLayout === 'DEPT') {
+      const exact = deptClassrooms.find((c) => c.roomCode.toLowerCase() === trimmed);
+      const partial = deptClassrooms.filter((c) =>
+        c.roomCode.toLowerCase().includes(trimmed)
+      );
+      const target = exact || (partial.length === 1 ? partial[0] : null);
+      if (target) setSelectedDeptClassroom(target);
+      return;
+    }
+    // Search across all 28 ALHC classrooms; if exact/unique match, jump to floor & open details
     const exact = ALHC_CLASSROOMS.find(
       (c) => c.roomNumber.toLowerCase() === trimmed
     );
@@ -83,6 +187,7 @@ export const FloorMapPage: React.FC = () => {
     setStatusFilter('ALL');
     setOnlyAvailable(false);
     setSelectedClassroom(null);
+    setSelectedDeptClassroom(null);
   };
 
   const currentFloorMeta = ALHC_FLOORS.find((f) => f.floor === selectedFloor);
@@ -103,54 +208,135 @@ export const FloorMapPage: React.FC = () => {
             <span>Madras Institute of Technology, Anna University</span>
           </div>
           <h1 className="text-headline-lg font-semibold text-light-on-surface dark:text-dark-on-surface mt-0.5">
-            Abdul Kalam Lecture Complex (ALHC) — Floor Map
+            {effectiveLayout === 'ALHC'
+              ? 'Abdul Kalam Lecture Complex (ALHC) — Floor Map'
+              : `${activeDeptMeta?.name || activeDeptCode} (${activeDeptCode}) — Dept Classroom Layout`}
           </h1>
         </div>
 
-        {/* Status Legend */}
-        <div className="flex flex-wrap items-center gap-3 bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg px-3.5 py-2">
-          {(['available', 'occupied', 'reserved', 'maintenance'] as ALHCStatus[]).map((st) => (
-            <div key={st} className="inline-flex items-center gap-1.5 text-label-sm font-medium">
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: STATUS_STYLE[st].dot }}
-              />
-              <span>{STATUS_STYLE[st].label}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Prominent Floor Selector */}
-      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
-          {ALHC_FLOORS.map((f) => {
-            const active = f.floor === selectedFloor;
-            return (
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Layout Switcher for Dean, HOD & Faculty */}
+          {canViewDeptLayout && (
+            <div className="inline-flex rounded-lg border border-light-outline dark:border-dark-outline bg-light-surface dark:bg-dark-surface p-1">
               <button
-                key={f.floor}
                 type="button"
                 onClick={() => {
-                  setSelectedFloor(f.floor);
-                  setSelectedClassroom(null);
+                  setLayoutMode('ALHC');
+                  setSelectedDeptClassroom(null);
+                  setSearchQuery('');
                 }}
-                className={`px-3.5 py-2 rounded-DEFAULT text-body-sm font-medium border transition-colors duration-state-change ${
-                  active
-                    ? 'bg-primary-navy text-white border-primary-navy dark:bg-accent-teal dark:text-on-accent-teal dark:border-accent-teal'
-                    : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-accent-teal'
+                className={`px-3 py-1.5 rounded-DEFAULT text-label-sm font-semibold transition-colors ${
+                  effectiveLayout === 'ALHC'
+                    ? 'bg-primary-navy text-white dark:bg-accent-teal dark:text-on-accent-teal'
+                    : 'text-secondary-text hover:text-light-on-surface dark:hover:text-dark-on-surface'
                 }`}
               >
-                {f.label} ({f.floor})
+                ALHC Layout
               </button>
-            );
-          })}
-        </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLayoutMode('DEPT');
+                  setSelectedClassroom(null);
+                  setSearchQuery('');
+                }}
+                className={`px-3 py-1.5 rounded-DEFAULT text-label-sm font-semibold transition-colors ${
+                  effectiveLayout === 'DEPT'
+                    ? 'bg-primary-navy text-white dark:bg-accent-teal dark:text-on-accent-teal'
+                    : 'text-secondary-text hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                }`}
+              >
+                Dept Classrooms
+              </button>
+            </div>
+          )}
 
-        <div className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant font-medium px-1">
-          Showing <strong className="text-light-on-surface dark:text-dark-on-surface">{currentFloorMeta?.label}</strong> •{' '}
-          <strong className="text-light-on-surface dark:text-dark-on-surface">{floorStats.total}</strong> Classrooms
+          {/* Status Legend */}
+          <div className="flex flex-wrap items-center gap-3 bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg px-3.5 py-2">
+            {(['available', 'occupied', 'reserved', 'maintenance'] as ALHCStatus[]).map((st) => (
+              <div key={st} className="inline-flex items-center gap-1.5 text-label-sm font-medium">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: STATUS_STYLE[st].dot }}
+                />
+                <span>{STATUS_STYLE[st].label}</span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
+
+      {/* Floor Selector (ALHC) or Department Selector (Dept Classrooms) */}
+      {effectiveLayout === 'ALHC' ? (
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+            {ALHC_FLOORS.map((f) => {
+              const active = f.floor === selectedFloor;
+              return (
+                <button
+                  key={f.floor}
+                  type="button"
+                  onClick={() => {
+                    setSelectedFloor(f.floor);
+                    setSelectedClassroom(null);
+                  }}
+                  className={`px-3.5 py-2 rounded-DEFAULT text-body-sm font-medium border transition-colors duration-state-change ${
+                    active
+                      ? 'bg-primary-navy text-white border-primary-navy dark:bg-accent-teal dark:text-on-accent-teal dark:border-accent-teal'
+                      : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-accent-teal'
+                  }`}
+                >
+                  {f.label} ({f.floor})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant font-medium px-1">
+            Showing <strong className="text-light-on-surface dark:text-dark-on-surface">{currentFloorMeta?.label}</strong> •{' '}
+            <strong className="text-light-on-surface dark:text-dark-on-surface">{floorStats.total}</strong> Classrooms
+          </div>
+        </div>
+      ) : (
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {isDean ? (
+            <div className="flex flex-wrap gap-2">
+              {MIT_DEPARTMENTS.map((d) => {
+                const active = d.code === activeDeptCode;
+                return (
+                  <button
+                    key={d.code}
+                    type="button"
+                    onClick={() => {
+                      setDeanSelectedDept(d.code);
+                      setSelectedDeptClassroom(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-DEFAULT text-body-sm font-medium border transition-colors duration-state-change ${
+                      active
+                        ? 'bg-primary-navy text-white border-primary-navy dark:bg-accent-teal dark:text-on-accent-teal dark:border-accent-teal'
+                        : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline dark:border-dark-outline text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-accent-teal'
+                    }`}
+                  >
+                    {d.code}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface px-1">
+              Department Wing:{' '}
+              <span className="text-accent-teal font-semibold">
+                {activeDeptMeta?.name} ({activeDeptCode})
+              </span>
+            </div>
+          )}
+
+          <div className="text-body-sm text-secondary-text dark:text-dark-on-surface-variant font-medium px-1">
+            Showing <strong className="text-light-on-surface dark:text-dark-on-surface">{activeDeptCode} Wing</strong> •{' '}
+            <strong className="text-light-on-surface dark:text-dark-on-surface">{floorStats.total}</strong> Classrooms
+          </div>
+        </div>
+      )}
 
       {/* Dynamic Floor Summary Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -186,7 +372,11 @@ export const FloorMapPage: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search room (e.g. ALHC-104)"
+              placeholder={
+                effectiveLayout === 'DEPT'
+                  ? `Search room (e.g. ${activeDeptCode}-101)`
+                  : 'Search room (e.g. ALHC-104)'
+              }
               className="w-full pl-9 pr-3 py-1.5 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
             />
           </div>
@@ -268,24 +458,59 @@ export const FloorMapPage: React.FC = () => {
       </div>
 
       {/* Architectural Floor Plan */}
-      <FloorPlan
-        floor={selectedFloor}
-        classrooms={floorClassrooms}
-        selectedClassroomId={selectedClassroom?.id || null}
-        matchingIds={matchingIds}
-        zoom={zoom}
-        onSelectClassroom={(room) => setSelectedClassroom(room)}
-        onSelectFloor={(fl) => {
-          setSelectedFloor(fl);
-          setSelectedClassroom(null);
-        }}
-      />
+      {effectiveLayout === 'ALHC' ? (
+        <>
+          <FloorPlan
+            floor={selectedFloor}
+            classrooms={floorClassrooms}
+            selectedClassroomId={selectedClassroom?.id || null}
+            matchingIds={matchingIds}
+            zoom={zoom}
+            onSelectClassroom={(room) => setSelectedClassroom(room)}
+            onSelectFloor={(fl) => {
+              setSelectedFloor(fl);
+              setSelectedClassroom(null);
+            }}
+          />
 
-      {/* Right-Side Drawer (Desktop) / Bottom Sheet (Mobile) */}
-      <ClassroomDetailsPanel
-        classroom={selectedClassroom}
-        onClose={() => setSelectedClassroom(null)}
-      />
+          {/* Right-Side Drawer (Desktop) / Bottom Sheet (Mobile) */}
+          <ClassroomDetailsPanel
+            classroom={selectedClassroom}
+            onClose={() => setSelectedClassroom(null)}
+          />
+        </>
+      ) : (
+        <>
+          <DeptFloorPlan
+            departmentCode={activeDeptCode}
+            departmentName={activeDeptMeta?.name || activeDeptCode}
+            hodName={activeDeptMeta?.hodName}
+            classrooms={deptClassrooms}
+            getStatus={getDeptStatus}
+            getActiveBooking={getActiveBooking}
+            selectedClassroomId={selectedDeptClassroom?.id || null}
+            matchingIds={matchingIds}
+            zoom={zoom}
+            onSelectClassroom={(room) => setSelectedDeptClassroom(room)}
+          />
+
+          <DeptClassroomDetailsPanel
+            classroom={selectedDeptClassroom}
+            departmentName={activeDeptMeta?.name}
+            status={selectedDeptClassroom ? getDeptStatus(selectedDeptClassroom) : 'available'}
+            roomBookings={
+              selectedDeptClassroom
+                ? bookings.filter(
+                    (b) =>
+                      b.classroomId === selectedDeptClassroom.id &&
+                      (b.status === 'CONFIRMED' || b.status === 'PENDING_APPROVAL')
+                  )
+                : []
+            }
+            onClose={() => setSelectedDeptClassroom(null)}
+          />
+        </>
+      )}
     </div>
   );
 };

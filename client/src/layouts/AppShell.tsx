@@ -44,7 +44,7 @@ const ROLE_NAV: Record<UserRole, { group: string; items: NavItem[] }[]> = {
       group: 'Dean Overview',
       items: [
         { label: 'Dean Dashboard', to: '/admin', icon: <LayoutDashboard className="w-4 h-4" /> },
-        { label: 'ALHC Floor Map', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
+        { label: 'Floor Maps', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
         { label: 'Analytics & Reports', to: '/admin/analytics', icon: <BarChart3 className="w-4 h-4" /> },
       ],
     },
@@ -71,7 +71,7 @@ const ROLE_NAV: Record<UserRole, { group: string; items: NavItem[] }[]> = {
       items: [
         { label: 'HOD Dashboard', to: '/admin', icon: <LayoutDashboard className="w-4 h-4" /> },
         { label: 'Dept Complaints', to: '/admin/maintenance', icon: <Wrench className="w-4 h-4" /> },
-        { label: 'ALHC Floor Map', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
+        { label: 'Floor Maps', to: '/floor-map', icon: <Map className="w-4 h-4" /> },
       ],
     },
     {
@@ -149,7 +149,14 @@ export const AppShell: React.FC = () => {
 
   if (!user) return null;
 
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const visibleNotifications =
+    user.role === 'DEAN' || !user.departmentCode
+      ? notifications
+      : notifications.filter(
+          (n) => !n.departmentCode || n.departmentCode === user.departmentCode
+        );
+
+  const unreadCount = visibleNotifications.filter((n) => !n.isRead).length;
   const navGroups = ROLE_NAV[user.role];
 
   const handleRoleQuickSwitch = (role: UserRole) => {
@@ -407,7 +414,12 @@ export const AppShell: React.FC = () => {
                     </button>
                   </div>
                   <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
-                    {notifications.slice(0, 4).map((n) => (
+                    {visibleNotifications.length === 0 ? (
+                      <div className="py-4 text-center text-body-sm text-secondary-text">
+                        No notifications for {user.departmentCode || 'your account'}.
+                      </div>
+                    ) : (
+                      visibleNotifications.slice(0, 4).map((n) => (
                       <div
                         key={n.id}
                         className={`p-2 rounded-DEFAULT border text-body-sm ${
@@ -423,7 +435,8 @@ export const AppShell: React.FC = () => {
                           {n.message}
                         </div>
                       </div>
-                    ))}
+                    ))
+                    )}
                   </div>
                 </div>
               )}

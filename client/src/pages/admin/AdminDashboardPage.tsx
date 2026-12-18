@@ -116,9 +116,13 @@ export const AdminDashboardPage: React.FC = () => {
           accent="available"
         />
         <KpiCard
-          title="Pending Approvals"
-          value={pendingBookings.length}
-          subtitle={`${bookings.filter((b) => b.bookingDate === TODAY).length} bookings today`}
+          title={isHod ? 'Pending Approvals' : "Today's Bookings"}
+          value={isHod ? pendingBookings.length : bookings.filter((b) => b.bookingDate === TODAY).length}
+          subtitle={
+            isHod
+              ? `${bookings.filter((b) => b.bookingDate === TODAY).length} bookings today`
+              : `${pendingBookings.length} awaiting HOD approval`
+          }
           icon={<CalendarCheck className="w-5 h-5" />}
           accent="reserved"
         />
@@ -192,61 +196,63 @@ export const AdminDashboardPage: React.FC = () => {
       </div>
 
       {/* Action Queues Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">
-        {/* Pending Booking Approvals */}
-        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-title-md font-semibold">Pending Booking Approvals</h2>
-            <Link to="/admin/bookings" className="text-label-sm text-accent-teal hover:underline">
-              View All
-            </Link>
-          </div>
-          {pendingBookings.length === 0 ? (
-            <p className="text-body-sm text-secondary-text py-6 text-center">No pending booking requests.</p>
-          ) : (
-            <div className="space-y-3">
-              {pendingBookings.map((b) => {
-                const room = classrooms.find((c) => c.id === b.classroomId);
-                return (
-                  <div
-                    key={b.id}
-                    className="p-3 rounded-DEFAULT border border-light-outline dark:border-dark-outline flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-mono-sm font-semibold text-accent-teal">
-                          {room?.roomCode}
-                        </span>
-                        <span className="font-medium text-body-md truncate">{b.title}</span>
-                      </div>
-                      <div className="text-body-sm text-secondary-text">
-                        {b.userName} • {b.bookingDate} ({b.startTime}–{b.endTime})
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateBookingStatus(b.id, 'CONFIRMED')}
-                        title="Approve"
-                        className="p-1.5 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white transition-colors"
-                      >
-                        <Check className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateBookingStatus(b.id, 'REJECTED', 'Declined by Admin')}
-                        title="Reject"
-                        className="p-1.5 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white transition-colors"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+      <div className={`grid grid-cols-1 ${isHod ? 'lg:grid-cols-2' : ''} gap-gutter-lg`}>
+        {/* Pending Booking Approvals (HOD only) */}
+        {isHod && (
+          <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-title-md font-semibold">Pending Booking Approvals</h2>
+              <Link to="/admin/bookings" className="text-label-sm text-accent-teal hover:underline">
+                View All
+              </Link>
             </div>
-          )}
-        </div>
+            {pendingBookings.length === 0 ? (
+              <p className="text-body-sm text-secondary-text py-6 text-center">No pending booking requests.</p>
+            ) : (
+              <div className="space-y-3">
+                {pendingBookings.map((b) => {
+                  const room = classrooms.find((c) => c.id === b.classroomId);
+                  return (
+                    <div
+                      key={b.id}
+                      className="p-3 rounded-DEFAULT border border-light-outline dark:border-dark-outline flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-mono-sm font-semibold text-accent-teal">
+                            {room?.roomCode}
+                          </span>
+                          <span className="font-medium text-body-md truncate">{b.title}</span>
+                        </div>
+                        <div className="text-body-sm text-secondary-text">
+                          {b.userName} • {b.bookingDate} ({b.startTime}–{b.endTime})
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => updateBookingStatus(b.id, 'CONFIRMED')}
+                          title="Approve"
+                          className="p-1.5 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white transition-colors"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateBookingStatus(b.id, 'REJECTED', 'Declined by HOD')}
+                          title="Reject"
+                          className="p-1.5 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white transition-colors"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Recent Maintenance Complaints */}
         <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-gutter-lg">

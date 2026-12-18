@@ -19,6 +19,7 @@ export const ClassroomsPage: React.FC = () => {
     buildings,
     floors,
     classrooms,
+    bookings,
     getLiveRoomStatus,
     addClassroom,
     updateClassroom,
@@ -165,6 +166,7 @@ export const ClassroomsPage: React.FC = () => {
               <th className="py-3 px-4">Type</th>
               <th className="py-3 px-4">Capacity</th>
               <th className="py-3 px-4">Live Status</th>
+              <th className="py-3 px-4">Professor</th>
               <th className="py-3 px-4 text-right">Actions</th>
             </tr>
           </thead>
@@ -173,6 +175,17 @@ export const ClassroomsPage: React.FC = () => {
               const b = buildings.find((x) => x.id === c.buildingId);
               const f = floors.find((x) => x.id === c.floorId);
               const live = getLiveRoomStatus(c, TODAY);
+              const activeBooking =
+                c.status !== 'UNDER_MAINTENANCE'
+                  ? bookings.find(
+                      (bk) =>
+                        bk.classroomId === c.id &&
+                        bk.bookingDate === TODAY &&
+                        bk.status === 'CONFIRMED' &&
+                        bk.startTime < '11:30' &&
+                        bk.endTime > '10:30'
+                    )
+                  : undefined;
               return (
                 <tr key={c.id} className="hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">
                   <td className="py-3 px-4">
@@ -192,6 +205,20 @@ export const ClassroomsPage: React.FC = () => {
                   </td>
                   <td className="py-3 px-4">
                     <RoomStatusBadge status={live} size="sm" />
+                  </td>
+                  <td className="py-3 px-4">
+                    {activeBooking ? (
+                      <div>
+                        <div className="font-medium text-light-on-surface dark:text-dark-on-surface">
+                          {activeBooking.userName}
+                        </div>
+                        <div className="text-[12px] text-secondary-text">
+                          {activeBooking.title}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-secondary-text">-</span>
+                    )}
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="inline-flex items-center gap-1.5">

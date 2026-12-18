@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   PlusCircle,
@@ -6,9 +6,12 @@ import {
   Map,
   Sparkles,
   Upload,
+  Camera,
+  X,
   CheckCircle2,
   Search,
   Clock,
+  CalendarCheck,
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
@@ -19,10 +22,12 @@ import { TODAY } from '../../data/mockData';
 
 export const StudentDashboardPage: React.FC = () => {
   const { user } = useAuth();
-  const { issues, classrooms, getLiveRoomStatus } = useData();
+  const { issues, bookings } = useData();
 
   const myIssues = issues.filter((i) => i.reportedById === user?.id);
-  const availableRooms = classrooms.filter((c) => getLiveRoomStatus(c, TODAY) === 'AVAILABLE').length;
+  const todaySessions = bookings.filter(
+    (b) => b.bookingDate === TODAY && b.status === 'CONFIRMED'
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -60,10 +65,10 @@ export const StudentDashboardPage: React.FC = () => {
           accent="teal"
         />
         <KpiCard
-          title="Open Campus Rooms"
-          value={availableRooms}
-          subtitle="Available for study / events"
-          icon={<Map className="w-5 h-5" />}
+          title="No. of Sessions"
+          value={todaySessions}
+          subtitle="Confirmed lectures & labs today"
+          icon={<CalendarCheck className="w-5 h-5" />}
           accent="available"
         />
         <KpiCard
@@ -132,6 +137,62 @@ export const ReportIssuePage: React.FC = () => {
   const [makesRoomUnusable, setMakesRoomUnusable] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const [createdComplaintId, setCreatedComplaintId] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  const openCamera = async () => {
+    if (images.length >= 5) return;
+    setCameraError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access is not supported in this browser.');
+      setCameraOpen(true);
+      return;
+    }
+    setCameraOpen(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+    } catch {
+      setCameraError('Unable to access camera. Please allow camera permission or upload a photo instead.');
+    }
+  };
+
+  const capturePhoto = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    setImages((prev) => [...prev, dataUrl].slice(0, 5));
+    stopCamera();
+  };
 
   const runAiDetect = (text: string) => {
     const lower = text.toLowerCase();
@@ -371,20 +432,50 @@ export const ReportIssuePage: React.FC = () => {
 
         <div>
           <label className="block text-label-lg font-medium mb-1">Attach Photos (up to 5)</label>
-          <label className="flex items-center justify-center gap-2 p-4 rounded-DEFAULT border border-dashed border-light-outline-variant dark:border-dark-outline-variant cursor-pointer hover:border-accent-teal text-body-sm text-secondary-text">
-            <Upload className="w-4 h-4" />
-            <span>Upload JPEG / PNG / WebP</span>
-            <input type="file" accept="image/*" multiple onChange={handleImageChange} className="hidden" />
-          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={openCamera}
+              disabled={images.length >= 5}
+              className="flex items-center justify-center gap-2 p-4 rounded-DEFAULT border border-dashed border-light-outline-variant dark:border-dark-outline-variant cursor-pointer hover:border-accent-teal text-body-sm text-secondary-text disabled:opacity-50"
+            >
+              <Camera className="w-4 h-4 text-accent-teal" />
+              <span>Click Picture</span>
+            </button>
+            <label
+              className={`flex items-center justify-center gap-2 p-4 rounded-DEFAULT border border-dashed border-light-outline-variant dark:border-dark-outline-variant cursor-pointer hover:border-accent-teal text-body-sm text-secondary-text ${
+                images.length >= 5 ? 'opacity-50 pointer-events-none' : ''
+              }`}
+            >
+              <Upload className="w-4 h-4 text-accent-teal" />
+              <span>Upload Pictures (JPEG / PNG)</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleImageChange}
+                className="hidden"
+              />
+            </label>
+          </div>
           {images.length > 0 && (
-            <div className="flex gap-2 mt-2 flex-wrap">
+            <div className="flex gap-2 mt-3 flex-wrap">
               {images.map((src, i) => (
-                <img
-                  key={i}
-                  src={src}
-                  alt="Attachment preview"
-                  className="w-16 h-16 object-cover rounded-DEFAULT border border-light-outline"
-                />
+                <div key={i} className="relative">
+                  <img
+                    src={src}
+                    alt={`Attachment preview ${i + 1}`}
+                    className="w-16 h-16 object-cover rounded-DEFAULT border border-light-outline"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                    aria-label="Remove photo"
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-occupied text-white flex items-center justify-center shadow"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -397,6 +488,63 @@ export const ReportIssuePage: React.FC = () => {
           Submit Maintenance Report
         </button>
       </form>
+
+      {cameraOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-deep-navy/60 p-4">
+          <div className="w-full max-w-md bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-title-md font-semibold flex items-center gap-2">
+                <Camera className="w-4 h-4 text-accent-teal" />
+                Click Picture
+              </h2>
+              <button
+                type="button"
+                onClick={stopCamera}
+                aria-label="Close camera"
+                className="p-1 text-secondary-text hover:text-light-on-surface"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {cameraError ? (
+              <div className="p-4 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint text-body-sm">
+                {cameraError}
+              </div>
+            ) : (
+              <div className="rounded-DEFAULT overflow-hidden bg-black aspect-video">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={stopCamera}
+                className="px-4 py-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-body-sm"
+              >
+                Cancel
+              </button>
+              {!cameraError && (
+                <button
+                  type="button"
+                  onClick={capturePhoto}
+                  className="px-4 py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy text-white text-body-sm font-medium inline-flex items-center gap-2"
+                >
+                  <Camera className="w-4 h-4" />
+                  Capture Photo
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

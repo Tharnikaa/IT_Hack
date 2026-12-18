@@ -200,6 +200,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: autoApprove ? 'Booking Confirmed' : 'Booking Request Submitted',
       message: `${room.roomCode} reserved for "${input.title}" on ${input.bookingDate} (${input.startTime}–${input.endTime}).`,
       type: 'BOOKING',
+      departmentCode: input.userDepartmentCode,
       link: input.userRole === 'DEAN' || input.userRole === 'HOD' ? '/admin/bookings' : '/faculty/bookings',
     });
     return { ok: true, booking: newBooking };
@@ -211,10 +212,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
     const target = bookings.find((b) => b.id === bookingId);
     if (target) {
+      const booker = users.find((u) => u.id === target.userId);
       pushNotification({
         title: `Booking ${status.replace('_', ' ')}`,
         message: `"${target.title}" on ${target.bookingDate} is now ${status.toLowerCase().replace('_', ' ')}.`,
         type: 'BOOKING',
+        departmentCode: booker?.departmentCode,
       });
     }
   };
@@ -328,6 +331,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: `${deptCode} Dept Issue: ${complaintId}`,
       message: `Routed to ${routedToHodName || 'HOD'} • ${input.locationDescription}`,
       type: priority === 'CRITICAL' ? 'ALERT' : 'MAINTENANCE',
+      departmentCode: deptCode,
       link: '/admin/maintenance',
     });
 
@@ -366,10 +370,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       prev.map((s) => (s.id === staffId ? { ...s, activeTasks: s.activeTasks + 1 } : s))
     );
 
+    const targetIssue = issues.find((i) => i.id === issueId);
     pushNotification({
       title: 'Maintenance Task Assigned',
-      message: `${member.fullName} assigned to issue ${issues.find((i) => i.id === issueId)?.complaintId ?? ''}.`,
+      message: `${member.fullName} assigned to issue ${targetIssue?.complaintId ?? ''}.`,
       type: 'MAINTENANCE',
+      departmentCode: targetIssue?.reporterDepartmentCode,
     });
   };
 

@@ -192,6 +192,7 @@ export interface NotificationItem {
   title: string;
   message: string;
   type: 'BOOKING' | 'MAINTENANCE' | 'SYSTEM' | 'ALERT';
+  departmentCode?: DepartmentCode;
   isRead: boolean;
   createdAt: string;
   link?: string;

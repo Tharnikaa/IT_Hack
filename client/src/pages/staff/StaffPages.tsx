@@ -12,14 +12,48 @@ import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { KpiCard } from '../../components/KpiCard';
 import { IssueStatusBadge, PriorityBadge } from '../../components/StatusBadge';
-import { IssueStatus, MaintenanceIssue } from '../../types';
+import { IssueCategory, IssueStatus, MaintenanceIssue, MaintenanceStaff } from '../../types';
+
+const CATEGORY_SPECIALTY_KEYWORDS: Record<IssueCategory, string[]> = {
+  PROJECTOR_SMART_BOARD: ['electrical', 'av'],
+  ELECTRICAL: ['electrical', 'av'],
+  INTERNET_NETWORK: ['electrical', 'av', 'network'],
+  PLUMBING: ['plumbing', 'hvac'],
+  AIR_CONDITIONING: ['hvac', 'plumbing'],
+  FURNITURE_SHORTAGE: ['carpentry', 'general'],
+  FURNITURE_DEFECT: ['carpentry', 'general'],
+  CLEANING: ['carpentry', 'general', 'cleaning'],
+  OTHER: ['carpentry', 'general'],
+};
+
+function doesIssueMatchStaffSpecialty(
+  issue: MaintenanceIssue,
+  staffProfile?: MaintenanceStaff
+): boolean {
+  if (!staffProfile) return false;
+  const detectedCategory = issue.aiPredictedCategory || issue.category;
+  const keywords = CATEGORY_SPECIALTY_KEYWORDS[detectedCategory] || ['general'];
+  const specialty = staffProfile.specialty.toLowerCase();
+  return keywords.some((kw) => specialty.includes(kw));
+}
+
+function isTaskForStaff(
+  issue: MaintenanceIssue,
+  staffProfile?: MaintenanceStaff
+): boolean {
+  if (!staffProfile) return false;
+  if (issue.assignedStaffId) {
+    return issue.assignedStaffId === staffProfile.id;
+  }
+  return doesIssueMatchStaffSpecialty(issue, staffProfile);
+}
 
 export const StaffDashboardPage: React.FC = () => {
   const { user } = useAuth();
   const { issues, staff } = useData();
 
   const staffProfile = staff.find((s) => s.userId === user?.id) || staff[0];
-  const myTasks = issues.filter((i) => i.assignedStaffId === staffProfile?.id);
+  const myTasks = issues.filter((i) => isTaskForStaff(i, staffProfile));
   const active = myTasks.filter((i) => i.status !== 'RESOLVED' && i.status !== 'CLOSED');
   const completed = myTasks.filter((i) => i.status === 'RESOLVED' || i.status === 'CLOSED');
 
@@ -79,11 +113,14 @@ export const StaffDashboardPage: React.FC = () => {
               className="p-3 rounded-DEFAULT border border-light-outline dark:border-dark-outline flex flex-col sm:flex-row sm:items-center justify-between gap-2"
             >
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono text-mono-sm font-semibold text-accent-teal">
                     {iss.complaintId}
                   </span>
                   <PriorityBadge priority={iss.priority} />
+                  <span className="px-2 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container text-[11px] font-medium text-secondary-text">
+                    {(iss.aiPredictedCategory || iss.category).replace(/_/g, ' ')}
+                  </span>
                 </div>
                 <div className="font-medium mt-1">{iss.locationDescription}</div>
                 <div className="text-body-sm text-secondary-text">{iss.description}</div>
@@ -105,7 +142,7 @@ export const StaffTasksPage: React.FC<{ completedOnly?: boolean }> = ({
 
   const staffProfile = staff.find((s) => s.userId === user?.id) || staff[0];
   const myTasks = issues
-    .filter((i) => i.assignedStaffId === staffProfile?.id)
+    .filter((i) => isTaskForStaff(i, staffProfile))
     .filter((i) =>
       completedOnly
         ? i.status === 'RESOLVED' || i.status === 'CLOSED'
