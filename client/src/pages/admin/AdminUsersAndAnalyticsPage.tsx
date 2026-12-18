@@ -1,0 +1,278 @@
+import React, { useState } from 'react';
+import {
+  Users,
+  Wrench,
+  Download,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  LineChart,
+  Line,
+} from 'recharts';
+import { useData } from '../../context/DataContext';
+import { UserRole } from '../../types';
+
+export const AdminStaffPage: React.FC = () => {
+  const { staff } = useData();
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-headline-lg font-semibold">Maintenance Staff &amp; Workload</h1>
+        <p className="text-body-sm text-secondary-text mt-0.5">
+          Monitor technician capacity, specialties, and monthly resolution metrics.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {staff.map((s) => {
+          const pct = Math.round((s.activeTasks / s.maxCapacity) * 100);
+          return (
+            <div
+              key={s.id}
+              className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between">
+                <div>
+                  <h3 className="text-title-md font-semibold">{s.fullName}</h3>
+                  <p className="text-body-sm text-accent-teal font-medium">{s.specialty}</p>
+                  <p className="text-[12px] text-secondary-text">{s.email}</p>
+                </div>
+                <Wrench className="w-5 h-5 text-primary-navy dark:text-dark-primary" />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-label-sm mb-1">
+                  <span>Active Workload</span>
+                  <span className="font-mono">
+                    {s.activeTasks} / {s.maxCapacity} tasks
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-light-surface-container dark:bg-dark-surface-container overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${
+                      pct >= 80 ? 'bg-occupied' : pct >= 50 ? 'bg-reserved' : 'bg-available'
+                    }`}
+                    style={{ width: `${Math.min(100, pct)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-3 border-t border-light-outline dark:border-dark-outline text-body-sm">
+                <div>
+                  <div className="text-[11px] text-secondary-text">Completed (Month)</div>
+                  <div className="font-semibold">{s.completedThisMonth} tasks</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-secondary-text">Avg Resolution</div>
+                  <div className="font-semibold">{s.avgResolutionHours} hrs</div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export const AdminUsersPage: React.FC = () => {
+  const { users, toggleUserActive, changeUserRole } = useData();
+  const [search, setSearch] = useState('');
+
+  const filtered = users.filter(
+    (u) =>
+      u.fullName.toLowerCase().includes(search.toLowerCase()) ||
+      u.email.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-headline-lg font-semibold">User Management</h1>
+          <p className="text-body-sm text-secondary-text mt-0.5">
+            Manage institutional accounts, role assignments, and active status.
+          </p>
+        </div>
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter users..."
+          className="px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm w-full sm:w-64"
+        />
+      </div>
+
+      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-light-outline dark:border-dark-outline text-label-sm text-secondary-text">
+              <th className="py-3 px-4">User</th>
+              <th className="py-3 px-4">Department</th>
+              <th className="py-3 px-4">Role</th>
+              <th className="py-3 px-4">Status</th>
+              <th className="py-3 px-4 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-light-outline dark:divide-dark-outline text-body-sm">
+            {filtered.map((u) => (
+              <tr key={u.id}>
+                <td className="py-3 px-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-full bg-primary-navy text-white flex items-center justify-center text-[11px] font-semibold">
+                      {u.avatarInitials}
+                    </div>
+                    <div>
+                      <div className="font-medium">{u.fullName}</div>
+                      <div className="text-[12px] text-secondary-text">{u.email}</div>
+                    </div>
+                  </div>
+                </td>
+                <td className="py-3 px-4">{u.department || '—'}</td>
+                <td className="py-3 px-4">
+                  <select
+                    value={u.role}
+                    onChange={(e) => changeUserRole(u.id, e.target.value as UserRole)}
+                    className="px-2 py-1 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-[12px]"
+                  >
+                    <option value="ADMIN">ADMIN</option>
+                    <option value="FACULTY">FACULTY</option>
+                    <option value="MAINTENANCE_STAFF">MAINTENANCE_STAFF</option>
+                    <option value="STUDENT">STUDENT</option>
+                  </select>
+                </td>
+                <td className="py-3 px-4">
+                  {u.isActive ? (
+                    <span className="inline-flex items-center gap-1 text-available text-label-sm font-medium">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Active
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-occupied text-label-sm font-medium">
+                      <XCircle className="w-3.5 h-3.5" /> Inactive
+                    </span>
+                  )}
+                </td>
+                <td className="py-3 px-4 text-right">
+                  <button
+                    type="button"
+                    onClick={() => toggleUserActive(u.id)}
+                    className="px-3 py-1 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-[12px] hover:border-accent-teal"
+                  >
+                    {u.isActive ? 'Deactivate' : 'Activate'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+export const AdminAnalyticsPage: React.FC = () => {
+  const { issues, bookings, classrooms } = useData();
+
+  const weeklyTrend = [
+    { day: 'Mon', Bookings: 18, Issues: 3 },
+    { day: 'Tue', Bookings: 24, Issues: 5 },
+    { day: 'Wed', Bookings: 21, Issues: 2 },
+    { day: 'Thu', Bookings: 27, Issues: 4 },
+    { day: 'Fri', Bookings: 19, Issues: 3 },
+  ];
+
+  const prioData = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((p) => ({
+    priority: p,
+    count: issues.filter((i) => i.priority === p).length,
+  }));
+
+  const exportCsv = () => {
+    const rows = [
+      ['ComplaintID', 'Location', 'Category', 'Priority', 'Status'],
+      ...issues.map((i) => [i.complaintId, i.locationDescription, i.category, i.priority, i.status]),
+    ];
+    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'campus360-maintenance-report.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-headline-lg font-semibold">Analytics &amp; Reports</h1>
+          <p className="text-body-sm text-secondary-text mt-0.5">
+            Weekly space utilization, maintenance SLA trends, and exportable audit logs.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={exportCsv}
+          className="px-4 py-2 rounded-DEFAULT bg-primary-navy text-white text-body-sm font-medium inline-flex items-center gap-2"
+        >
+          <Download className="w-4 h-4" />
+          Export CSV Report
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5">
+          <div className="text-label-sm text-secondary-text">Total Rooms Managed</div>
+          <div className="text-display-lg font-semibold mt-1">{classrooms.length}</div>
+        </div>
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5">
+          <div className="text-label-sm text-secondary-text">Total Reservations</div>
+          <div className="text-display-lg font-semibold mt-1">{bookings.length}</div>
+        </div>
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5">
+          <div className="text-label-sm text-secondary-text">Resolution Rate</div>
+          <div className="text-display-lg font-semibold text-available mt-1">92%</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5">
+          <h2 className="text-title-md font-semibold mb-4">Weekly Bookings vs Reported Issues</h2>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={weeklyTrend}>
+                <XAxis dataKey="day" stroke="#758195" fontSize={12} />
+                <YAxis stroke="#758195" fontSize={12} />
+                <Tooltip />
+                <Line type="monotone" dataKey="Bookings" stroke="#142D4E" strokeWidth={2.5} />
+                <Line type="monotone" dataKey="Issues" stroke="#2A9D8F" strokeWidth={2.5} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5">
+          <h2 className="text-title-md font-semibold mb-4">Complaints by Priority</h2>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={prioData}>
+                <XAxis dataKey="priority" stroke="#758195" fontSize={12} />
+                <YAxis stroke="#758195" fontSize={12} allowDecimals={false} />
+                <Tooltip />
+                <Bar dataKey="count" fill="#2A9D8F" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

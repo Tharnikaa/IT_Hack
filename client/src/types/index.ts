@@ -1,0 +1,171 @@
+export type UserRole = 'ADMIN' | 'FACULTY' | 'MAINTENANCE_STAFF' | 'STUDENT';
+
+export interface User {
+  id: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  department?: string;
+  phone?: string;
+  isActive: boolean;
+  avatarInitials: string;
+  createdAt: string;
+}
+
+export interface Building {
+  id: string;
+  name: string;
+  code: string;
+  blockName?: string;
+  description: string;
+  totalFloors: number;
+}
+
+export interface Floor {
+  id: string;
+  buildingId: string;
+  floorNumber: number;
+  floorName: string;
+}
+
+export type RoomType = 'LECTURE_HALL' | 'LAB' | 'SEMINAR_ROOM' | 'AUDITORIUM';
+export type RoomOperationalStatus = 'ACTIVE' | 'UNDER_MAINTENANCE';
+export type LiveRoomStatus = 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'UNDER_MAINTENANCE';
+
+export interface FacilityItem {
+  id: string;
+  name: string;
+  icon: string;
+  quantity: number;
+  isOperational: boolean;
+}
+
+export interface Classroom {
+  id: string;
+  roomCode: string;
+  roomNumber: string;
+  name: string;
+  floorId: string;
+  buildingId: string;
+  seatingCapacity: number;
+  roomType: RoomType;
+  status: RoomOperationalStatus;
+  maintenanceSource?: 'MANUAL' | 'ISSUE' | null;
+  maintenanceUntil?: string | null;
+  facilities: FacilityItem[];
+  mapPosition: { row: number; col: number };
+}
+
+export type BookingStatus =
+  | 'PENDING_APPROVAL'
+  | 'CONFIRMED'
+  | 'REJECTED'
+  | 'CANCELLED'
+  | 'COMPLETED';
+
+export interface Booking {
+  id: string;
+  classroomId: string;
+  userId: string;
+  userName: string;
+  userRole: UserRole;
+  title: string;
+  purpose: string;
+  expectedAttendees: number;
+  bookingDate: string; // YYYY-MM-DD
+  startTime: string;   // HH:mm
+  endTime: string;     // HH:mm
+  status: BookingStatus;
+  rejectionReason?: string;
+  createdAt: string;
+}
+
+export type IssueLocationType =
+  | 'CLASSROOM'
+  | 'CORRIDOR'
+  | 'WASHROOM'
+  | 'STAIRS_LIFT'
+  | 'OUTDOOR'
+  | 'OTHER';
+
+export type IssueCategory =
+  | 'PROJECTOR_SMART_BOARD'
+  | 'ELECTRICAL'
+  | 'FURNITURE_SHORTAGE'
+  | 'FURNITURE_DEFECT'
+  | 'CLEANING'
+  | 'AIR_CONDITIONING'
+  | 'PLUMBING'
+  | 'INTERNET_NETWORK'
+  | 'OTHER';
+
+export type IssuePriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export type IssueStatus =
+  | 'PENDING'
+  | 'ASSIGNED'
+  | 'IN_PROGRESS'
+  | 'ON_HOLD'
+  | 'RESOLVED'
+  | 'CLOSED'
+  | 'REJECTED';
+
+export interface IssueStatusHistoryItem {
+  id: string;
+  status: IssueStatus;
+  changedBy: string;
+  note: string;
+  timestamp: string;
+}
+
+export interface MaintenanceIssue {
+  id: string;
+  complaintId: string;
+  reportedById: string;
+  reportedByName: string;
+  buildingId: string;
+  floorId?: string;
+  classroomId?: string;
+  locationType: IssueLocationType;
+  locationDescription: string;
+  category: IssueCategory;
+  aiPredictedCategory?: IssueCategory;
+  aiConfidence?: number;
+  aiSummary?: string;
+  priority: IssuePriority;
+  isSafetyHazard: boolean;
+  makesRoomUnusable: boolean;
+  status: IssueStatus;
+  description: string;
+  assignedStaffId?: string;
+  assignedStaffName?: string;
+  resolutionNotes?: string;
+  images: string[];
+  repairImages: string[];
+  history: IssueStatusHistoryItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MaintenanceStaff {
+  id: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  specialty: string;
+  activeTasks: number;
+  maxCapacity: number;
+  completedThisMonth: number;
+  avgResolutionHours: number;
+  isAvailable: boolean;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  type: 'BOOKING' | 'MAINTENANCE' | 'SYSTEM' | 'ALERT';
+  isRead: boolean;
+  createdAt: string;
+  link?: string;
+}

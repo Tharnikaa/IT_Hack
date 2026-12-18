@@ -1,0 +1,454 @@
+import React, { createContext, useContext, useState } from 'react';
+import {
+  Booking,
+  Building,
+  Classroom,
+  Floor,
+  IssueCategory,
+  IssueLocationType,
+  IssuePriority,
+  IssueStatus,
+  LiveRoomStatus,
+  MaintenanceIssue,
+  MaintenanceStaff,
+  NotificationItem,
+  User,
+} from '../types';
+import {
+  INITIAL_BOOKINGS,
+  INITIAL_BUILDINGS,
+  INITIAL_CLASSROOMS,
+  INITIAL_FLOORS,
+  INITIAL_ISSUES,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_STAFF,
+  INITIAL_USERS,
+  TODAY,
+} from '../data/mockData';
+
+interface DataContextValue {
+  buildings: Building[];
+  floors: Floor[];
+  classrooms: Classroom[];
+  bookings: Booking[];
+  issues: MaintenanceIssue[];
+  staff: MaintenanceStaff[];
+  users: User[];
+  notifications: NotificationItem[];
+
+  getLiveRoomStatus: (classroom: Classroom, date?: string, startTime?: string, endTime?: string) => LiveRoomStatus;
+  checkBookingConflict: (classroomId: string, date: string, startTime: string, endTime: string, excludeBookingId?: string) => Booking | null;
+  createBooking: (input: Omit<Booking, 'id' | 'status' | 'createdAt'>) => { ok: boolean; error?: string; booking?: Booking };
+  updateBookingStatus: (bookingId: string, status: Booking['status'], reason?: string) => void;
+
+  addClassroom: (room: Omit<Classroom, 'id'>) => void;
+  updateClassroom: (id: string, updates: Partial<Classroom>) => void;
+  toggleClassroomMaintenance: (id: string) => void;
+
+  addBuilding: (b: Omit<Building, 'id' | 'totalFloors'>) => void;
+  addFloor: (f: Omit<Floor, 'id'>) => void;
+
+  createIssue: (input: {
+    reportedById: string;
+    reportedByName: string;
+    buildingId: string;
+    floorId?: string;
+    classroomId?: string;
+    locationType: IssueLocationType;
+    locationDescription: string;
+    category: IssueCategory;
+    isSafetyHazard: boolean;
+    makesRoomUnusable: boolean;
+    description: string;
+    images: string[];
+  }) => MaintenanceIssue;
+  assignStaffToIssue: (issueId: string, staffId: string, assignedBy: string) => void;
+  updateIssueStatus: (issueId: string, status: IssueStatus, changedBy: string, note: string, repairImages?: string[]) => void;
+
+  toggleUserActive: (userId: string) => void;
+  changeUserRole: (userId: string, role: User['role']) => void;
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+}
+
+const DataContext = createContext<DataContextValue | undefined>(undefined);
+
+function timesOverlap(s1: string, e1: string, s2: string, e2: string): boolean {
+  return s1 < e2 && e1 > s2;
+}
+
+export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [buildings, setBuildings] = useState<Building[]>(INITIAL_BUILDINGS);
+  const [floors, setFloors] = useState<Floor[]>(INITIAL_FLOORS);
+  const [classrooms, setClassrooms] = useState<Classroom[]>(INITIAL_CLASSROOMS);
+  const [bookings, setBookings] = useState<Booking[]>(INITIAL_BOOKINGS);
+  const [issues, setIssues] = useState<MaintenanceIssue[]>(INITIAL_ISSUES);
+  const [staff, setStaff] = useState<MaintenanceStaff[]>(INITIAL_STAFF);
+  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+
+  const pushNotification = (n: Omit<NotificationItem, 'id' | 'isRead' | 'createdAt'>) => {
+    setNotifications((prev) => [
+      {
+        ...n,
+        id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        isRead: false,
+        createdAt: new Date().toISOString(),
+      },
+      ...prev,
+    ]);
+  };
+
+  const getLiveRoomStatus = (
+    classroom: Classroom,
+    date: string = TODAY,
+    startTime: string = '10:30',
+    endTime: string = '11:30'
+  ): LiveRoomStatus => {
+    if (classroom.status === 'UNDER_MAINTENANCE') return 'UNDER_MAINTENANCE';
+    const matching = bookings.filter(
+      (b) =>
+        b.classroomId === classroom.id &&
+        b.bookingDate === date &&
+        (b.status === 'CONFIRMED' || b.status === 'PENDING_APPROVAL') &&
+        timesOverlap(startTime, endTime, b.startTime, b.endTime)
+    );
+    if (matching.some((b) => b.status === 'CONFIRMED')) return 'OCCUPIED';
+    if (matching.some((b) => b.status === 'PENDING_APPROVAL')) return 'RESERVED';
+    // Also check if there is a confirmed booking later today
+    const laterToday = bookings.some(
+      (b) =>
+        b.classroomId === classroom.id &&
+        b.bookingDate === date &&
+        b.status === 'CONFIRMED' &&
+        b.startTime >= endTime
+    );
+    if (laterToday) return 'RESERVED';
+    return 'AVAILABLE';
+  };
+
+  const checkBookingConflict = (
+    classroomId: string,
+    date: string,
+    startTime: string,
+    endTime: string,
+    excludeBookingId?: string
+  ): Booking | null => {
+    return (
+      bookings.find(
+        (b) =>
+          b.id !== excludeBookingId &&
+          b.classroomId === classroomId &&
+          b.bookingDate === date &&
+          b.status === 'CONFIRMED' &&
+          timesOverlap(startTime, endTime, b.startTime, b.endTime)
+      ) || null
+    );
+  };
+
+  const createBooking: DataContextValue['createBooking'] = (input) => {
+    const room = classrooms.find((c) => c.id === input.classroomId);
+    if (!room) return { ok: false, error: 'Selected classroom not found.' };
+    if (room.status === 'UNDER_MAINTENANCE') {
+      return { ok: false, error: `${room.roomCode} is currently Under Maintenance and cannot be booked.` };
+    }
+    if (input.startTime >= input.endTime) {
+      return { ok: false, error: 'End time must be after start time.' };
+    }
+    if (input.expectedAttendees > room.seatingCapacity) {
+      return { ok: false, error: `Expected attendees (${input.expectedAttendees}) exceed room capacity (${room.seatingCapacity}).` };
+    }
+    const conflict = checkBookingConflict(input.classroomId, input.bookingDate, input.startTime, input.endTime);
+    if (conflict) {
+      return {
+        ok: false,
+        error: `Conflict detected: ${room.roomCode} is already booked (${conflict.startTime}–${conflict.endTime}) for "${conflict.title}".`,
+      };
+    }
+
+    const autoApprove = input.userRole === 'ADMIN' || input.userRole === 'FACULTY';
+    const newBooking: Booking = {
+      ...input,
+      id: `bk-${Date.now()}`,
+      status: autoApprove ? 'CONFIRMED' : 'PENDING_APPROVAL',
+      createdAt: new Date().toISOString(),
+    };
+    setBookings((prev) => [newBooking, ...prev]);
+    pushNotification({
+      title: autoApprove ? 'Booking Confirmed' : 'Booking Request Submitted',
+      message: `${room.roomCode} reserved for "${input.title}" on ${input.bookingDate} (${input.startTime}–${input.endTime}).`,
+      type: 'BOOKING',
+      link: input.userRole === 'ADMIN' ? '/admin/bookings' : '/faculty/bookings',
+    });
+    return { ok: true, booking: newBooking };
+  };
+
+  const updateBookingStatus = (bookingId: string, status: Booking['status'], reason?: string) => {
+    setBookings((prev) =>
+      prev.map((b) => (b.id === bookingId ? { ...b, status, rejectionReason: reason } : b))
+    );
+    const target = bookings.find((b) => b.id === bookingId);
+    if (target) {
+      pushNotification({
+        title: `Booking ${status.replace('_', ' ')}`,
+        message: `"${target.title}" on ${target.bookingDate} is now ${status.toLowerCase().replace('_', ' ')}.`,
+        type: 'BOOKING',
+      });
+    }
+  };
+
+  const addClassroom = (room: Omit<Classroom, 'id'>) => {
+    const newRoom: Classroom = { ...room, id: `c-${Date.now()}` };
+    setClassrooms((prev) => [newRoom, ...prev]);
+  };
+
+  const updateClassroom = (id: string, updates: Partial<Classroom>) => {
+    setClassrooms((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+  };
+
+  const toggleClassroomMaintenance = (id: string) => {
+    setClassrooms((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const nextStatus = c.status === 'ACTIVE' ? 'UNDER_MAINTENANCE' : 'ACTIVE';
+        return {
+          ...c,
+          status: nextStatus,
+          maintenanceSource: nextStatus === 'UNDER_MAINTENANCE' ? 'MANUAL' : null,
+          maintenanceUntil: nextStatus === 'UNDER_MAINTENANCE' ? '2026-12-22' : null,
+        };
+      })
+    );
+  };
+
+  const addBuilding = (b: Omit<Building, 'id' | 'totalFloors'>) => {
+    setBuildings((prev) => [...prev, { ...b, id: `b-${Date.now()}`, totalFloors: 0 }]);
+  };
+
+  const addFloor = (f: Omit<Floor, 'id'>) => {
+    setFloors((prev) => [...prev, { ...f, id: `f-${Date.now()}` }]);
+    setBuildings((prev) =>
+      prev.map((b) => (b.id === f.buildingId ? { ...b, totalFloors: b.totalFloors + 1 } : b))
+    );
+  };
+
+  const createIssue: DataContextValue['createIssue'] = (input) => {
+    const priority: IssuePriority = input.isSafetyHazard
+      ? 'CRITICAL'
+      : input.makesRoomUnusable
+      ? 'HIGH'
+      : input.category === 'ELECTRICAL' || input.category === 'PLUMBING'
+      ? 'HIGH'
+      : 'MEDIUM';
+
+    const count = issues.length + 40;
+    const complaintId = `CMP-2026-00${count}`;
+    const now = new Date().toISOString();
+
+    const newIssue: MaintenanceIssue = {
+      id: `iss-${Date.now()}`,
+      complaintId,
+      reportedById: input.reportedById,
+      reportedByName: input.reportedByName,
+      buildingId: input.buildingId,
+      floorId: input.floorId,
+      classroomId: input.classroomId,
+      locationType: input.locationType,
+      locationDescription: input.locationDescription,
+      category: input.category,
+      aiPredictedCategory: input.category,
+      aiConfidence: 0.91,
+      aiSummary: `AI detected ${input.category.toLowerCase().replace(/_/g, ' ')} issue from description & context.`,
+      priority,
+      isSafetyHazard: input.isSafetyHazard,
+      makesRoomUnusable: input.makesRoomUnusable,
+      status: 'PENDING',
+      description: input.description,
+      images: input.images,
+      repairImages: [],
+      history: [
+        {
+          id: `h-${Date.now()}`,
+          status: 'PENDING',
+          changedBy: input.reportedByName,
+          note: 'Complaint registered and auto-prioritized.',
+          timestamp: now,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setIssues((prev) => [newIssue, ...prev]);
+
+    if (input.makesRoomUnusable && input.classroomId) {
+      setClassrooms((prev) =>
+        prev.map((c) =>
+          c.id === input.classroomId
+            ? { ...c, status: 'UNDER_MAINTENANCE', maintenanceSource: 'ISSUE' }
+            : c
+        )
+      );
+    }
+
+    pushNotification({
+      title: `New ${priority} Issue: ${complaintId}`,
+      message: `${input.locationDescription} — ${input.description.slice(0, 70)}...`,
+      type: priority === 'CRITICAL' ? 'ALERT' : 'MAINTENANCE',
+      link: '/admin/maintenance',
+    });
+
+    return newIssue;
+  };
+
+  const assignStaffToIssue = (issueId: string, staffId: string, assignedBy: string) => {
+    const member = staff.find((s) => s.id === staffId);
+    if (!member) return;
+    const now = new Date().toISOString();
+
+    setIssues((prev) =>
+      prev.map((iss) => {
+        if (iss.id !== issueId) return iss;
+        return {
+          ...iss,
+          status: 'ASSIGNED',
+          assignedStaffId: member.id,
+          assignedStaffName: member.fullName,
+          updatedAt: now,
+          history: [
+            ...iss.history,
+            {
+              id: `h-${Date.now()}`,
+              status: 'ASSIGNED',
+              changedBy: assignedBy,
+              note: `Assigned to ${member.fullName} (${member.specialty}).`,
+              timestamp: now,
+            },
+          ],
+        };
+      })
+    );
+
+    setStaff((prev) =>
+      prev.map((s) => (s.id === staffId ? { ...s, activeTasks: s.activeTasks + 1 } : s))
+    );
+
+    pushNotification({
+      title: 'Maintenance Task Assigned',
+      message: `${member.fullName} assigned to issue ${issues.find((i) => i.id === issueId)?.complaintId ?? ''}.`,
+      type: 'MAINTENANCE',
+    });
+  };
+
+  const updateIssueStatus = (
+    issueId: string,
+    status: IssueStatus,
+    changedBy: string,
+    note: string,
+    repairImages: string[] = []
+  ) => {
+    const now = new Date().toISOString();
+    const target = issues.find((i) => i.id === issueId);
+
+    setIssues((prev) =>
+      prev.map((iss) => {
+        if (iss.id !== issueId) return iss;
+        return {
+          ...iss,
+          status,
+          resolutionNotes: status === 'RESOLVED' || status === 'CLOSED' ? note : iss.resolutionNotes,
+          repairImages: repairImages.length > 0 ? [...iss.repairImages, ...repairImages] : iss.repairImages,
+          updatedAt: now,
+          history: [
+            ...iss.history,
+            {
+              id: `h-${Date.now()}`,
+              status,
+              changedBy,
+              note,
+              timestamp: now,
+            },
+          ],
+        };
+      })
+    );
+
+    if ((status === 'RESOLVED' || status === 'CLOSED') && target?.classroomId) {
+      setClassrooms((prev) =>
+        prev.map((c) =>
+          c.id === target.classroomId && c.maintenanceSource === 'ISSUE'
+            ? { ...c, status: 'ACTIVE', maintenanceSource: null, maintenanceUntil: null }
+            : c
+        )
+      );
+      if (target.assignedStaffId) {
+        setStaff((prev) =>
+          prev.map((s) =>
+            s.id === target.assignedStaffId
+              ? {
+                  ...s,
+                  activeTasks: Math.max(0, s.activeTasks - 1),
+                  completedThisMonth: s.completedThisMonth + 1,
+                }
+              : s
+          )
+        );
+      }
+    }
+  };
+
+  const toggleUserActive = (userId: string) => {
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, isActive: !u.isActive } : u)));
+  };
+
+  const changeUserRole = (userId: string, role: User['role']) => {
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
+  };
+
+  const markNotificationRead = (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+  };
+
+  const markAllNotificationsRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+  };
+
+  return (
+    <DataContext.Provider
+      value={{
+        buildings,
+        floors,
+        classrooms,
+        bookings,
+        issues,
+        staff,
+        users,
+        notifications,
+        getLiveRoomStatus,
+        checkBookingConflict,
+        createBooking,
+        updateBookingStatus,
+        addClassroom,
+        updateClassroom,
+        toggleClassroomMaintenance,
+        addBuilding,
+        addFloor,
+        createIssue,
+        assignStaffToIssue,
+        updateIssueStatus,
+        toggleUserActive,
+        changeUserRole,
+        markNotificationRead,
+        markAllNotificationsRead,
+      }}
+    >
+      {children}
+    </DataContext.Provider>
+  );
+};
+
+export const useData = () => {
+  const ctx = useContext(DataContext);
+  if (!ctx) throw new Error('useData must be used inside DataProvider');
+  return ctx;
+};

@@ -1,0 +1,119 @@
+import React, { useState } from 'react';
+import { Check, X, Ban, Calendar } from 'lucide-react';
+import { useData } from '../../context/DataContext';
+import { BookingStatus } from '../../types';
+import { BookingStatusBadge } from '../../components/StatusBadge';
+
+export const AdminBookingsPage: React.FC = () => {
+  const { bookings, classrooms, updateBookingStatus } = useData();
+  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'ALL'>('ALL');
+
+  const filtered = bookings.filter(
+    (b) => statusFilter === 'ALL' || b.status === statusFilter
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-headline-lg font-semibold">All Classroom Bookings</h1>
+          <p className="text-body-sm text-secondary-text mt-0.5">
+            Review reservation requests, approve pending bookings, and resolve schedule overrides.
+          </p>
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as BookingStatus | 'ALL')}
+          className="px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface text-body-sm"
+        >
+          <option value="ALL">All Statuses</option>
+          <option value="PENDING_APPROVAL">Pending Approval</option>
+          <option value="CONFIRMED">Confirmed</option>
+          <option value="REJECTED">Rejected</option>
+          <option value="CANCELLED">Cancelled</option>
+        </select>
+      </div>
+
+      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-light-outline dark:border-dark-outline text-label-sm text-secondary-text">
+              <th className="py-3 px-4">Room &amp; Event</th>
+              <th className="py-3 px-4">Requested By</th>
+              <th className="py-3 px-4">Date &amp; Time</th>
+              <th className="py-3 px-4">Attendees</th>
+              <th className="py-3 px-4">Status</th>
+              <th className="py-3 px-4 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-light-outline dark:divide-dark-outline text-body-sm">
+            {filtered.map((b) => {
+              const room = classrooms.find((c) => c.id === b.classroomId);
+              return (
+                <tr key={b.id} className="hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low">
+                  <td className="py-3 px-4">
+                    <div className="font-mono text-mono-sm font-semibold text-accent-teal">
+                      {room?.roomCode}
+                    </div>
+                    <div className="font-medium text-light-on-surface dark:text-dark-on-surface">
+                      {b.title}
+                    </div>
+                    <div className="text-[12px] text-secondary-text truncate max-w-xs">{b.purpose}</div>
+                  </td>
+                  <td className="py-3 px-4">
+                    <div>{b.userName}</div>
+                    <div className="text-[11px] text-secondary-text">{b.userRole}</div>
+                  </td>
+                  <td className="py-3 px-4">
+                    <div className="inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-secondary-text" />
+                      {b.bookingDate}
+                    </div>
+                    <div className="font-mono text-[12px] text-secondary-text">
+                      {b.startTime} – {b.endTime}
+                    </div>
+                  </td>
+                  <td className="py-3 px-4">{b.expectedAttendees}</td>
+                  <td className="py-3 px-4">
+                    <BookingStatusBadge status={b.status} />
+                  </td>
+                  <td className="py-3 px-4 text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      {b.status === 'PENDING_APPROVAL' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => updateBookingStatus(b.id, 'CONFIRMED')}
+                            className="px-2.5 py-1 rounded-DEFAULT bg-available-tint text-available hover:bg-available hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateBookingStatus(b.id, 'REJECTED', 'Rejected by Admin')}
+                            className="px-2.5 py-1 rounded-DEFAULT bg-occupied-tint text-occupied hover:bg-occupied hover:text-white text-[12px] font-medium inline-flex items-center gap-1"
+                          >
+                            <X className="w-3.5 h-3.5" /> Reject
+                          </button>
+                        </>
+                      )}
+                      {b.status === 'CONFIRMED' && (
+                        <button
+                          type="button"
+                          onClick={() => updateBookingStatus(b.id, 'CANCELLED', 'Cancelled by Admin')}
+                          className="px-2.5 py-1 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-secondary-text hover:text-occupied text-[12px] inline-flex items-center gap-1"
+                        >
+                          <Ban className="w-3.5 h-3.5" /> Cancel
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};

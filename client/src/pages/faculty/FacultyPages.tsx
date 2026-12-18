@@ -1,0 +1,512 @@
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  CalendarPlus,
+  DoorOpen,
+  CalendarCheck,
+  Users,
+  AlertCircle,
+  CheckCircle2,
+  Ban,
+} from 'lucide-react';
+import { useData } from '../../context/DataContext';
+import { useAuth } from '../../context/AuthContext';
+import { KpiCard } from '../../components/KpiCard';
+import { BookingStatusBadge, RoomStatusBadge } from '../../components/StatusBadge';
+import { FACILITY_CATALOG, TODAY } from '../../data/mockData';
+
+export const FacultyDashboardPage: React.FC = () => {
+  const { user } = useAuth();
+  const { classrooms, bookings, getLiveRoomStatus } = useData();
+
+  const myBookings = bookings.filter((b) => b.userId === user?.id);
+  const confirmedToday = myBookings.filter((b) => b.bookingDate === TODAY && b.status === 'CONFIRMED');
+  const availableNow = classrooms.filter((c) => getLiveRoomStatus(c, TODAY) === 'AVAILABLE').length;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-headline-lg font-semibold">Faculty Workspace</h1>
+          <p className="text-body-sm text-secondary-text mt-0.5">
+            Welcome back, {user?.fullName}. Find smart rooms and manage your lecture reservations.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/faculty/explore"
+            className="px-4 py-2 rounded-DEFAULT border border-light-outline dark:border-dark-outline bg-light-surface dark:bg-dark-surface text-body-sm font-medium"
+          >
+            Explore Classrooms
+          </Link>
+          <Link
+            to="/faculty/book"
+            className="px-4 py-2 rounded-DEFAULT bg-primary-navy text-white text-body-sm font-medium inline-flex items-center gap-2"
+          >
+            <CalendarPlus className="w-4 h-4" />
+            Book a Classroom
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <KpiCard
+          title="My Today's Sessions"
+          value={confirmedToday.length}
+          subtitle="Confirmed lectures & labs"
+          icon={<CalendarCheck className="w-5 h-5" />}
+          accent="teal"
+        />
+        <KpiCard
+          title="Total My Bookings"
+          value={myBookings.length}
+          subtitle="Active & upcoming"
+          icon={<CalendarPlus className="w-5 h-5" />}
+          accent="navy"
+        />
+        <KpiCard
+          title="Rooms Available Now"
+          value={availableNow}
+          subtitle="Ready for instant booking"
+          icon={<DoorOpen className="w-5 h-5" />}
+          accent="available"
+        />
+      </div>
+
+      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-title-md font-semibold">My Upcoming Reservations</h2>
+          <Link to="/faculty/bookings" className="text-label-sm text-accent-teal hover:underline">
+            Manage All
+          </Link>
+        </div>
+        {myBookings.length === 0 ? (
+          <p className="text-body-sm text-secondary-text py-6 text-center">No reservations yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {myBookings.slice(0, 5).map((b) => {
+              const room = classrooms.find((c) => c.id === b.classroomId);
+              return (
+                <div
+                  key={b.id}
+                  className="p-3 rounded-DEFAULT border border-light-outline dark:border-dark-outline flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-mono-sm font-semibold text-accent-teal">
+                        {room?.roomCode}
+                      </span>
+                      <span className="font-medium">{b.title}</span>
+                    </div>
+                    <div className="text-body-sm text-secondary-text">
+                      {b.bookingDate} • {b.startTime}–{b.endTime} • {b.expectedAttendees} attendees
+                    </div>
+                  </div>
+                  <BookingStatusBadge status={b.status} />
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const ExploreClassroomsPage: React.FC = () => {
+  const { classrooms, buildings, getLiveRoomStatus } = useData();
+  const navigate = useNavigate();
+
+  const [minCapacity, setMinCapacity] = useState(0);
+  const [selectedFac, setSelectedFac] = useState<string[]>([]);
+  const [date, setDate] = useState(TODAY);
+  const [startTime, setStartTime] = useState('10:30');
+  const [endTime, setEndTime] = useState('11:30');
+
+  const filtered = useMemo(() => {
+    return classrooms.filter((c) => {
+      if (c.seatingCapacity < minCapacity) return false;
+      if (selectedFac.length > 0) {
+        const hasAll = selectedFac.every((fid) =>
+          c.facilities.some((f) => f.id === fid && f.isOperational)
+        );
+        if (!hasAll) return false;
+      }
+      return true;
+    });
+  }, [classrooms, minCapacity, selectedFac]);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-headline-lg font-semibold">Explore Classrooms</h1>
+        <p className="text-body-sm text-secondary-text mt-0.5">
+          Filter by seating capacity, operational facilities, and target time slot.
+        </p>
+      </div>
+
+      <div className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-label-sm font-medium text-secondary-text mb-1">
+              Min Capacity
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={minCapacity}
+              onChange={(e) => setMinCapacity(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-label-sm font-medium text-secondary-text mb-1">Date</label>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-label-sm font-medium text-secondary-text mb-1">Start</label>
+            <input
+              type="time"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-label-sm font-medium text-secondary-text mb-1">End</label>
+            <input
+              type="time"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-label-sm text-secondary-text">Required Facilities:</span>
+          {FACILITY_CATALOG.map((fac) => {
+            const active = selectedFac.includes(fac.id);
+            return (
+              <button
+                key={fac.id}
+                type="button"
+                onClick={() =>
+                  setSelectedFac((prev) =>
+                    active ? prev.filter((id) => id !== fac.id) : [...prev, fac.id]
+                  )
+                }
+                className={`px-2.5 py-1 rounded-full text-label-sm border ${
+                  active
+                    ? 'bg-light-teal text-on-light-teal border-accent-teal/40'
+                    : 'border-light-outline dark:border-dark-outline text-secondary-text'
+                }`}
+              >
+                {fac.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {filtered.map((c) => {
+          const b = buildings.find((x) => x.id === c.buildingId);
+          const status = getLiveRoomStatus(c, date, startTime, endTime);
+          return (
+            <div
+              key={c.id}
+              className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-5 flex flex-col justify-between gap-4"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div>
+                    <span className="font-mono text-mono-sm text-accent-teal font-semibold">
+                      {c.roomCode}
+                    </span>
+                    <h3 className="text-title-md font-semibold">{c.name}</h3>
+                    <div className="text-[12px] text-secondary-text">{b?.name}</div>
+                  </div>
+                  <RoomStatusBadge status={status} size="sm" />
+                </div>
+                <div className="flex items-center gap-3 text-body-sm text-secondary-text my-3">
+                  <span className="inline-flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5" /> {c.seatingCapacity} seats
+                  </span>
+                  <span>{c.roomType.replace('_', ' ')}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {c.facilities.map((f) => (
+                    <span
+                      key={f.id}
+                      className="px-2 py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-[11px]"
+                    >
+                      {f.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={status === 'UNDER_MAINTENANCE' || status === 'OCCUPIED'}
+                onClick={() =>
+                  navigate(`/faculty/book?room=${c.id}&date=${date}&start=${startTime}&end=${endTime}`)
+                }
+                className="w-full py-2 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy disabled:opacity-40 text-white text-body-sm font-medium transition-colors"
+              >
+                {status === 'AVAILABLE' || status === 'RESERVED' ? 'Book This Room' : 'Unavailable'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export const BookClassroomPage: React.FC = () => {
+  const [params] = useSearchParams();
+  const { classrooms, checkBookingConflict, createBooking } = useData();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  const [classroomId, setClassroomId] = useState(params.get('room') || classrooms[0]?.id || '');
+  const [bookingDate, setBookingDate] = useState(params.get('date') || TODAY);
+  const [startTime, setStartTime] = useState(params.get('start') || '12:00');
+  const [endTime, setEndTime] = useState(params.get('end') || '13:00');
+  const [title, setTitle] = useState('');
+  const [purpose, setPurpose] = useState('');
+  const [expectedAttendees, setExpectedAttendees] = useState(30);
+  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const selectedRoom = classrooms.find((c) => c.id === classroomId);
+  const liveConflict = checkBookingConflict(classroomId, bookingDate, startTime, endTime);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    const res = createBooking({
+      classroomId,
+      userId: user.id,
+      userName: user.fullName,
+      userRole: user.role,
+      title,
+      purpose,
+      expectedAttendees,
+      bookingDate,
+      startTime,
+      endTime,
+    });
+    if (!res.ok) {
+      setFeedback({ ok: false, msg: res.error || 'Could not create booking.' });
+      return;
+    }
+    setFeedback({ ok: true, msg: 'Booking confirmed! Redirecting to My Bookings...' });
+    setTimeout(() => navigate('/faculty/bookings'), 900);
+  };
+
+  return (
+    <div className="max-w-2xl space-y-6">
+      <div>
+        <h1 className="text-headline-lg font-semibold">Book a Classroom</h1>
+        <p className="text-body-sm text-secondary-text mt-0.5">
+          Real-time overlap conflict detection prevents double bookings.
+        </p>
+      </div>
+
+      <form
+        onSubmit={handleSubmit}
+        className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-6 space-y-4"
+      >
+        <div>
+          <label className="block text-label-lg font-medium mb-1">Select Classroom</label>
+          <select
+            value={classroomId}
+            onChange={(e) => setClassroomId(e.target.value)}
+            className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+          >
+            {classrooms.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.roomCode} — {c.name} (Cap: {c.seatingCapacity})
+                {c.status === 'UNDER_MAINTENANCE' ? ' [UNDER MAINTENANCE]' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-label-lg font-medium mb-1">Date</label>
+            <input
+              type="date"
+              required
+              value={bookingDate}
+              onChange={(e) => setBookingDate(e.target.value)}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-label-lg font-medium mb-1">Start Time</label>
+            <input
+              type="time"
+              required
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-label-lg font-medium mb-1">End Time</label>
+            <input
+              type="time"
+              required
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+        </div>
+
+        {liveConflict && (
+          <div className="p-3 rounded-DEFAULT bg-occupied-tint text-on-occupied-tint border border-occupied/30 flex items-start gap-2 text-body-sm">
+            <AlertCircle className="w-4 h-4 text-occupied shrink-0 mt-0.5" />
+            <div>
+              <strong>Schedule Conflict:</strong> {selectedRoom?.roomCode} is already booked from{' '}
+              {liveConflict.startTime} to {liveConflict.endTime} for &ldquo;{liveConflict.title}&rdquo;.
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-label-lg font-medium mb-1">Session Title</label>
+          <input
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="e.g., CS401 Distributed Systems Lecture"
+            className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-label-lg font-medium mb-1">Expected Attendees</label>
+            <input
+              type="number"
+              min={1}
+              max={selectedRoom?.seatingCapacity || 200}
+              value={expectedAttendees}
+              onChange={(e) => setExpectedAttendees(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-label-lg font-medium mb-1">Room Capacity</label>
+            <div className="px-3 py-2 rounded-DEFAULT bg-light-surface-container dark:bg-dark-surface-container text-body-sm">
+              {selectedRoom?.seatingCapacity ?? 0} seats
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-label-lg font-medium mb-1">Purpose / Notes</label>
+          <textarea
+            rows={3}
+            required
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+            placeholder="Describe lecture, lab, or seminar requirements..."
+            className="w-full px-3 py-2 rounded-DEFAULT border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface-container text-body-sm"
+          />
+        </div>
+
+        {feedback && (
+          <div
+            className={`p-3 rounded-DEFAULT border text-body-sm flex items-center gap-2 ${
+              feedback.ok
+                ? 'bg-available-tint text-on-available-tint border-available/30'
+                : 'bg-occupied-tint text-on-occupied-tint border-occupied/30'
+            }`}
+          >
+            {feedback.ok ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+            {feedback.msg}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={Boolean(liveConflict) || selectedRoom?.status === 'UNDER_MAINTENANCE'}
+          className="w-full py-2.5 rounded-DEFAULT bg-primary-navy hover:bg-deep-navy disabled:opacity-40 text-white font-medium text-body-md"
+        >
+          Confirm Reservation
+        </button>
+      </form>
+    </div>
+  );
+};
+
+export const MyBookingsPage: React.FC = () => {
+  const { user } = useAuth();
+  const { bookings, classrooms, updateBookingStatus } = useData();
+  const mine = bookings.filter((b) => b.userId === user?.id);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-headline-lg font-semibold">My Bookings</h1>
+          <p className="text-body-sm text-secondary-text mt-0.5">
+            Track your confirmed, pending, and past classroom reservations.
+          </p>
+        </div>
+        <Link
+          to="/faculty/book"
+          className="px-4 py-2 rounded-DEFAULT bg-primary-navy text-white text-body-sm font-medium"
+        >
+          New Booking
+        </Link>
+      </div>
+
+      <div className="space-y-3">
+        {mine.map((b) => {
+          const room = classrooms.find((c) => c.id === b.classroomId);
+          return (
+            <div
+              key={b.id}
+              className="bg-light-surface dark:bg-dark-surface border border-light-outline dark:border-dark-outline rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-mono-sm font-semibold text-accent-teal">
+                    {room?.roomCode}
+                  </span>
+                  <span className="font-semibold">{b.title}</span>
+                  <BookingStatusBadge status={b.status} />
+                </div>
+                <div className="text-body-sm text-secondary-text mt-1">
+                  {b.bookingDate} • {b.startTime}–{b.endTime} • {b.purpose}
+                </div>
+              </div>
+              {(b.status === 'CONFIRMED' || b.status === 'PENDING_APPROVAL') && (
+                <button
+                  type="button"
+                  onClick={() => updateBookingStatus(b.id, 'CANCELLED', 'Cancelled by user')}
+                  className="px-3 py-1.5 rounded-DEFAULT border border-light-outline dark:border-dark-outline text-body-sm text-occupied hover:bg-occupied-tint inline-flex items-center gap-1.5 self-start sm:self-center"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
